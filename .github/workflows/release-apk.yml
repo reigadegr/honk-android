@@ -108,7 +108,7 @@ jobs:
           # # eBPF 对象：build.rs 会直接调 cargo +$ebpf，需要 rust-src 与 llvm-tools
           # rustup toolchain install "$ebpf" --profile minimal -c rust-src -c llvm-tools
 
-          # echo "honk-core=$core  boxproxy=$boxproxy  ebpf=$ebpf"
+          echo "honk-core=$core  boxproxy=$boxproxy  ebpf=$ebpf"
 
       - name: Install pinned bpf-linker
         run: |
