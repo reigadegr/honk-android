@@ -348,6 +348,25 @@ fn a_refused_start_on_an_existing_db_keeps_it() {
 }
 
 #[test]
+fn a_config_without_data_dir_adopts_the_engine_one() {
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().canonicalize().unwrap().join("nested").join("data");
+    let (_directory, entry) = tree(&data_dir);
+    // The deployment that hands state to the engine: `-d <dir>` and nothing in the config.
+    replace_in(
+        &entry,
+        &format!("global {{ data_dir: '{}' }}", data_dir.display()),
+        "global { }",
+    );
+    let startup = DatabaseStartup::open(&entry, &data_dir, &mut Vec::new()).unwrap();
+    assert_eq!(
+        Path::new(&startup.config.global.data_dir),
+        data_dir.as_path()
+    );
+    assert!(data_dir.join("state").join("honk.db").exists());
+}
+
+#[test]
 fn a_good_config_creates_the_data_dir_and_records_revision_one() {
     let root = tempfile::tempdir().unwrap();
     let data_dir = root

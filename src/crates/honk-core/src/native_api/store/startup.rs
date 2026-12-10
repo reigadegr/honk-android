@@ -76,6 +76,12 @@ pub(crate) fn import_tree(
 
 /// Fresh parses generate identities and timestamps that are not declared source values.
 pub(crate) fn stripped_config_matches(original: &Config, stripped: &mut Config) -> bool {
+    // A default `data_dir` is filled in from `--data-dir` after the tree is read,
+    // so the two sides are compared over what the sources actually declare.
+    stripped
+        .global
+        .data_dir
+        .clone_from(&original.global.data_dir);
     stripped
         .experimental
         .native_api
@@ -124,12 +130,12 @@ impl DatabaseStartup {
         let store = Arc::new(DbStore::open(Arc::new(state), entry).map_err(store_error)?);
         if let Some((head, _)) = store.cached_head() {
             let loaded = store.load(&HashMap::new(), diagnostics)?;
-            let config = crate::admit_operator_config(
+            let mut config = crate::admit_operator_config(
                 loaded.config,
                 loaded.sources[0].source.clone(),
                 diagnostics,
             )?;
-            same_data_dir(&config, data_dir)?;
+            align_data_dir(&mut config, data_dir)?;
             return Ok(Self {
                 store,
                 config,
@@ -194,7 +200,7 @@ impl FreshImport {
         data_dir: &Path,
         diagnostics: &mut Vec<DetailedDiagnostic>,
     ) -> anyhow::Result<Self> {
-        let (config, sources) = crate::load_operator_config_captured(entry, diagnostics)
+        let (mut config, sources) = crate::load_operator_config_captured(entry, diagnostics)
             .with_context(|| {
                 format!(
                     "the configuration db is empty and {} cannot be imported",
@@ -209,7 +215,7 @@ impl FreshImport {
             native.enabled && native.config_write && native.admin_authorized(),
             "--store db needs experimental.native_api with enabled, config_write and authorization"
         );
-        same_data_dir(&config, data_dir)?;
+        align_data_dir(&mut config, data_dir)?;
         let (loaded, forbidden) =
             import_tree(entry, &config, &originals).map_err(|error| match error {
                 ImportError::SecretCopy(path) => anyhow!(
@@ -248,13 +254,25 @@ fn update(sources: Vec<SourceSnapshot>) -> SourceUpdate {
     }
 }
 
-fn same_data_dir(config: &Config, data_dir: &Path) -> anyhow::Result<()> {
+/// Point the config at the directory the database lives in.
+///
+/// A config that leaves `global.data_dir` at its default has no opinion on where
+/// state goes, and `--data-dir` (or the engine's own fallback next to `-c`) is the
+/// only source. That is the same rule [`crate::run`] applies when picking the
+/// runtime directory; refusing here made `--store db` unusable on any host where
+/// the default is not the intended location, Android in particular.
+fn align_data_dir(config: &mut Config, data_dir: &Path) -> anyhow::Result<()> {
+    let declared = Path::new(&config.global.data_dir);
+    if declared == data_dir {
+        return Ok(());
+    }
     ensure!(
-        Path::new(&config.global.data_dir) == data_dir,
+        declared == Path::new(honk_config::paths::DEFAULT_DATA_DIR),
         "global.data_dir {} differs from --data-dir {}",
         config.global.data_dir,
         data_dir.display()
     );
+    config.global.data_dir = data_dir.display().to_string();
     Ok(())
 }
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 修复 `--store db` 在 Android 上因 data_dir 不一致直接退出
+
+- **配置未声明 `global.data_dir` 时以 `--data-dir` 为准（`crates/honk-core/src/native_api/store/startup.rs`）**：`boxctl` 启动 honk 用的是 `-d $BOX_HOME/honk/data -c config.dae --store db`，而默认配置没有 `data_dir`，于是配置侧取默认的 `/var/lib/honk`，`--store db` 的入口校验直接以 `global.data_dir /var/lib/honk differs from --data-dir ...` 退出。矛盾在于 `run()` 里选运行目录的规则本来允许「配置取默认值 + 命令行指定」（`lib.rs` 的 `requested_data_dir`），`--store db` 这条路径却没跟上。改为：配置取默认值时按 `--data-dir` 补齐并写回配置，两处调用（首次导入、从 db 重载）都走同一逻辑；配置显式声明了别的路径时仍然拒绝。`stripped_config_matches` 同步忽略这个由命令行补齐的字段，否则首次导入会被判成「读回来不是同一份」。
+
 ### 修复 C 依赖残留构建路径与 BTF 审计误报
 
 - **`libhonkcore.so` 里的 `/home/runner`（`toolchain/aarch64-linux-musl-gcc`）**：`RUSTFLAGS` 的 `--remap-path-prefix` 只作用于 rustc，boring/aws-lc/jemalloc 这些 C 依赖由包装器编译，`__FILE__` 展开成构建机绝对路径后进 `.rodata`，strip 删不掉。包装器补 `-ffile-prefix-map`：`SOURCE_ROOT` → `/src`、`$HOME` → `/build`（长前缀在前，前导匹配）。`libboxproxyd.so` 是纯 Rust 所以一直干净，正好印证来源。
