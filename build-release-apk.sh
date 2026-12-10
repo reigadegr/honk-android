@@ -252,7 +252,14 @@ audit_elf() {
         bad "$label 保留 .symtab（未 strip）"
     fi
     if grep -qaF -- "$HOME" "$path"; then
-        bad "$label 含本机路径 $HOME（RUSTFLAGS 的 remap-path-prefix 没生效）"
+        bad "$label 含本机路径 $HOME（remap 没覆盖到）"
+        info "     首次命中附近：$(python3 - "$path" "$HOME" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+i = data.find(sys.argv[2].encode())
+print(repr(data[max(0, i - 32):i + 64]) if i >= 0 else "?")
+PY
+)"
     fi
     if [ "$size" -gt 67108864 ]; then
         warn "$label 体积 $(numfmt --to=iec "$size")，release 构建通常远小于此"
@@ -275,13 +282,29 @@ audit_ebpf() {
         fi
         return
     fi
+
     # debuginfo=2 是 bpf-linker 生成 .BTF 的原料，不能要求无调试节；
-    # 这里只保证「是 release 路径产出」+「有 BTF」（aya 加载的硬性前提）
-    if ! "$READELF" -S -W "$path" 2>/dev/null | grep -q '\.BTF'; then
+    # 这里只保证「是 release 路径产出」+「有 BTF」（aya 加载的硬性前提）。
+    #
+    # 检测走字节搜索而不是 readelf：section 名逐字存在 section header string
+    # table 里，`.BTF\0` / `.BTF.` 足以判定，判定方式与 honk-core/build.rs 的
+    # object_has_btf() 保持一致。llvm-readelf 碰上部分 eBPF 对象会因 reloc
+    # 解析失败整体退出（stdout 为空），把有 BTF 的对象误报成「缺 .BTF」。
+    local before=$FAIL
+    if ! python3 -c '
+import sys
+data = open(sys.argv[1], "rb").read()
+sys.exit(0 if (b".BTF\0" in data or b".BTF." in data) else 1)
+' "$path"; then
         bad "eBPF 对象缺 .BTF 段，aya 会拒绝加载"
     fi
+
     case "$path" in
-        */release/*) ok "eBPF 对象  $(numfmt --to=iec "$(stat -c %s "$path")")  含 .BTF" ;;
+        */release/*)
+            if [ "$FAIL" -eq "$before" ]; then
+                ok "eBPF 对象  $(numfmt --to=iec "$(stat -c %s "$path")")  含 .BTF"
+            fi
+            ;;
         *) bad "eBPF 对象不在 release 路径下：$path" ;;
     esac
 }

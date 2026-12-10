@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 修复 C 依赖残留构建路径与 BTF 审计误报
+
+- **`libhonkcore.so` 里的 `/home/runner`（`toolchain/aarch64-linux-musl-gcc`）**：`RUSTFLAGS` 的 `--remap-path-prefix` 只作用于 rustc，boring/aws-lc/jemalloc 这些 C 依赖由包装器编译，`__FILE__` 展开成构建机绝对路径后进 `.rodata`，strip 删不掉。包装器补 `-ffile-prefix-map`：`SOURCE_ROOT` → `/src`、`$HOME` → `/build`（长前缀在前，前导匹配）。`libboxproxyd.so` 是纯 Rust 所以一直干净，正好印证来源。
+- **eBPF 审计自相矛盾（`build-release-apk.sh`）**：同一次审计既报「缺 .BTF」又报「含 .BTF」。前者是 `llvm-readelf` 在部分 eBPF 对象上因 reloc 解析失败整体退出（stdout 为空）导致的误判，后者是写死的成功文案——只要路径含 `release` 就打印，不看检查结果。改为与 `honk-core/build.rs` 的 `object_has_btf()` 一致的字节搜索（`.BTF\0` / `.BTF.`），`ok` 只在真正通过时才输出。
+- **路径命中可定位**：检查失败时打印首次命中前后 96 字节，下次能直接看出是哪个依赖把路径带进来的。
+
 ### 修复 CI 打包的重复 dex 与旧 SDK 残留
 
 - **动态选择 dex 编号（`build-boxproxy-apk.sh`）**：`apktool b` 会把每个 `smali_classesN/` 重组为 `classesN.dex`，底座自带两个 dex 时 `unsigned.apk` 里已经有 `classes2.dex`；脚本再硬编码注入一份同名条目，zip 内出现两个 `classes2.dex`，`apksigner` 以 `Multiple ZIP entries with the same name` 直接拒签。改为扫描包内已有的 `classesN.dex`、取第一个空闲编号注入（`classes.dex` 恒占位，编号从 2 起）。

@@ -39,5 +39,19 @@ for a in "$@"; do
 $a"
 done
 
+# 脱敏编译期路径。
+#
+# RUSTFLAGS 的 --remap-path-prefix 只作用于 rustc，boring/aws-lc/jemalloc 这些
+# C 依赖由本包装器编译，__FILE__ 展开成构建机绝对路径后原样躺在 .rodata 里，
+# strip 也删不掉。两个前缀都替换掉：先长的仓库路径，再短的家目录（前导匹配，
+# 顺序不能反）。SOURCE_ROOT 由 build.sh / build-boxproxy-apk.sh 导出。
+MAP=""
+if [ -n "${SOURCE_ROOT:-}" ]; then
+  MAP="-ffile-prefix-map=$SOURCE_ROOT=/src"
+fi
+if [ -n "${HOME:-}" ]; then
+  MAP="$MAP -ffile-prefix-map=$HOME=/build"
+fi
+
 # shellcheck disable=SC2086
-exec "$CC" "$MODE" -target "$TARGET" $INC $(printf '%s\n' "$args" | sed '/^$/d')
+exec "$CC" "$MODE" -target "$TARGET" $INC $MAP $(printf '%s\n' "$args" | sed '/^$/d')

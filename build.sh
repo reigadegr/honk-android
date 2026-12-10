@@ -33,7 +33,9 @@ MUSL_INC="-isystem $ZIG_LIB/libc/include/aarch64-linux-musl -isystem $ZIG_LIB/li
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl="$MUSL_INC"
 export BINDGEN_EXTRA_CLANG_ARGS="$MUSL_INC"
 
-# 脱敏编译路径：避免二进制 panic 信息中携带本机用户名/工作目录绝对路径
+# 脱敏编译路径：避免二进制 panic 信息中携带本机用户名/工作目录绝对路径。
+# C 依赖走 toolchain/aarch64-linux-musl-gcc，那边靠 SOURCE_ROOT 做同样的事。
+export SOURCE_ROOT="$ROOT"
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$ROOT=/src"
 
 cd "$SRC"

@@ -37,6 +37,8 @@ export CXX_aarch64_unknown_linux_musl="$TOOL/aarch64-linux-musl-g++"
 export AR_aarch64_unknown_linux_musl="${AR_aarch64_unknown_linux_musl:-/usr/bin/llvm-ar-18}"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$TOOL/zig-link"
 export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$ROOT=/src"
+# C 依赖（libsqlite3-sys 等）经包装器编译，靠它把 __FILE__ 里的绝对路径替换掉
+export SOURCE_ROOT="$ROOT"
 
 (
     cd "$BP"
