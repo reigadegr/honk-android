@@ -9,7 +9,7 @@ on:
       upstream_apk_url:
         description: "底座 com.boxproxy.honk APK 的下载地址（留空则读仓库变量 UPSTREAM_APK_URL）"
         required: false
-        default: ""
+        default: "https://github.com/Wcoom/honk-android/releases/download/v1.0.13/BoxProxy-honk-arm64.apk"
       tag:
         description: "可选：填 tag 就把 APK 传到同名 GitHub Release，留空只产出 artifact"
         required: false
