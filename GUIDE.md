@@ -16,126 +16,85 @@
 
 ---
 
-## 二、准备所需文件
+## 二、你只需要准备一样东西
 
-正式版发布包已包含所有核心成品（`honk-android-arm64`、`boxctl-android-arm64`、`BoxProxy-honk-arm64.apk`、`config.example.dae`），你只需要额外准备以下 2 样东西：
+APK 里已经打包了全部必备组件（`honk` 核心、`boxctl`、`boxbpf`、默认 `config.dae`）。
+安装后第一次打开会自动落到应用自己的数据目录 `/data/user/0/com.boxproxy.honk/files/box/`，
+**不需要 adb 推文件、不需要手写配置**。
 
-1. **地理数据库**（路由分流必需，与默认模板 `config.example.dae` 的 7 源规则分组配套）：
-   - `geosite.dat`：https://raw.githubusercontent.com/Wcoom/honk-rules-dat/release/geosite.dat
-   - `geoip.dat`：https://raw.githubusercontent.com/Wcoom/honk-rules-dat/release/geoip.dat
-   - 来自配套开源自动构建仓库 **[Wcoom/honk-rules-dat](https://github.com/Wcoom/honk-rules-dat)**（每天北京时间 00:00 / 12:00 自动融合 MetaCubeX + blackmatrix7 + Surfing/AWAvenue + Hackl0us + clang IPv6 + X-Shelby + IPinfo Lite CN 并去重发布；模板已默认开启云端直链自动拉取与 `.sha256sum` 校验）。
-2. **你的代理节点或订阅链接**（支持 VLESS / AnyTLS / Trojan / Shadowsocks / Hysteria2 / TUIC / VMess 等常见协议）。
+你只需要：
+
+1. **一个订阅链接**（或几条节点链接）。Clash YAML 订阅可以，base64 编码的
+   `vmess://` / `vless://` / `ss://` / `trojan://` / `hysteria2://` / `tuic://` / `anytls://`
+   链接列表也可以 —— honk 两种都能解析。
+2. （仅进阶）想用 7 源融合精细分流时，才需要地理数据；那份模板会自己下载，不用手动放文件。
 
 ---
 
 ## 三、分步安装教程
 
-### 第 1 步：安装共存版 BoxProxy Honk APK
-
-本包内的 APK 已采用独立包名 **`com.boxproxy.honk`**（桌面名称显示为 **`BoxProxy Honk`**，快捷开关磁贴为 **`Box Honk`**），**可与手机上原有的官方版 BoxProxy (`com.boxproxy.box`) 直接并存安装，无需卸载原版、互不干扰**。
-
-将手机连接电脑并执行：
+### 第 1 步：安装 APK 并授权 Root
 
 ```bash
 adb install apk/BoxProxy-honk-arm64.apk
 ```
 
 安装完成后：
+
 1. 在手机桌面上找到并**打开一次 `BoxProxy Honk`**；
 2. 在 KernelSU / Magisk / APatch 弹出 Root 授权提示时点击**允许**；
-3. 等待应用初始化完成（此时会在 `/data/user/0/com.boxproxy.honk/files/box/` 自动生成独立目录与数据库）。
+3. 等待应用初始化（此时会自动生成 `files/box/` 沙盒目录、数据库，并把随包核心与默认配置就位）。
 
----
+想确认自举成功，看 `adb logcat -s BoxProxyHonk` 或应用内日志，应出现：
 
-### 第 2 步：编写你的 `config.dae` 配置文件
-
-复制 `config/config.example.dae` 为 `config.dae`，用任意文本编辑器打开修改 **3 处**：
-
-1. **填入节点或订阅**：
-   - 单节点写法（放在 `node { ... }` 块中）：
-     ```dae
-     node {
-       '我的香港节点': 'vless://你的UUID@服务器域名:443?encryption=none&security=tls&type=ws&sni=服务器域名&path=%2Fws'
-       '我的日本节点': 'anytls://你的密码@服务器域名:443/?sni=服务器域名'
-     }
-     ```
-   - 订阅写法（取消 `subscription { ... }` 注释）：
-     ```dae
-     subscription {
-       my_sub: 'https://你的订阅链接'
-     }
-     ```
-2. **（可选）替换 DNS 上游**：
-   - 模板默认使用阿里 DoH（国内直连）+ Google DoH（海外经代理），并默认开启去广告、WebRTC 拒连防泄漏、大陆 App/域名/IPv4+IPv6 直连与海外精细分组。
-   - 如果你有自定义 DoH / DoH3 (`h3://...`) / DoT (`tls://...:853`)，直接修改 `dns.upstream` 块即可，并记得把你的 DNS 服务器主域名加入 `qname(...) -> bootstrap_udp` 与 `routing` 中的直连规则，避免回环。
-3. **保留 Android 关键项（不要删）**：
-   - `wan_interface: auto`：自动跟踪 5G 蜂窝与 Wi-Fi 切换，自动重挂 eBPF。
-   - `bootstrap_resolver: '223.5.5.5:53'` + `fallback_resolver: '119.29.29.29:53'`：Android 没有 `/etc/resolv.conf`，主备直连 DNS 可确保切网时不失联。
-   - `tcp_check_url` 首项保持 HTTPS URL（如 `https://cp.cloudflare.com/generate_204`），配合 `preconnect_node_count: 2` 与 `udp_warm_node_count: 2`，开启完整 UDP / QUIC 预热与节点评分 QUIC 探测。
-   - `pname('dnsmasq') -> direct(must)` 与 `sip(192.168.42.0/24) -> direct(must)`：防止手机开 USB 共享网络时误劫持电脑流量。
-   - `experimental.clash_api`（`127.0.0.1:9090`）与 `experimental.native_api`（`127.0.0.1:9527`，`config_write: true`，`ui: 'embedded'`）：同时驱动 BoxProxy 内置面板与全功能 Doona 原生面板。
-
----
-
-### 第 3 步：一键推送并部署到手机
-
-方式 A（推荐）：直接运行随包附带的一键部署脚本：
-
-```bash
-bash skill/honk-android/scripts/deploy_honk_android.sh \
-  --honk bin/honk-android-arm64 \
-  --boxctl bin/boxctl-android-arm64 \
-  --config /路径/到你的/config.dae \
-  --geoip /路径/到你的/geoip.dat \
-  --geosite /路径/到你的/geosite.dat \
-  --configure-db \
-  --start
+```
+[bootstrap] installed bundled core -> /data/user/0/com.boxproxy.honk/files/box/bin/honk
+[bootstrap] wrote default config -> /data/user/0/com.boxproxy.honk/files/box/honk/config.dae
 ```
 
-方式 B（手动命令部署）：
+> 只装一次，之后每次启动这两行都不会再出现（不会重复覆盖你改过的配置、也不会覆盖
+> 应用「更新核心」升级过的二进制）。
 
-```bash
-# 1. 推送到手机临时目录
-adb push bin/honk-android-arm64 /data/local/tmp/honk
-adb push bin/boxctl-android-arm64 /data/local/tmp/boxctl
-adb push /路径/到你的/config.dae /data/local/tmp/config.dae
-adb push /路径/到你的/geoip.dat /data/local/tmp/geoip.dat
-adb push /路径/到你的/geosite.dat /data/local/tmp/geosite.dat
+### 第 2 步：选择核心并启动
 
-# 2. 复制到 BoxProxy Honk 目录并修正属主与权限
-adb shell su <<'EOF'
-BOX=/data/user/0/com.boxproxy.honk/files/box
-OWNER=$(stat -c "%u:%g" "$BOX")
-mkdir -p "$BOX/bin" "$BOX/honk/data"
-cp /data/local/tmp/honk "$BOX/bin/honk"
-cp /data/local/tmp/boxctl "$BOX/bin/boxctl"
-cp /data/local/tmp/config.dae "$BOX/honk/config.dae"
-cp /data/local/tmp/geoip.dat "$BOX/honk/data/geoip.dat"
-cp /data/local/tmp/geosite.dat "$BOX/honk/data/geosite.dat"
-chown -R "$OWNER" "$BOX/bin/honk" "$BOX/bin/boxctl" "$BOX/honk"
-chmod 755 "$BOX/bin/honk" "$BOX/bin/boxctl"
-chmod 644 "$BOX/honk/config.dae" "$BOX/honk/data/geoip.dat" "$BOX/honk/data/geosite.dat"
-rm -f /data/local/tmp/honk /data/local/tmp/boxctl /data/local/tmp/config.dae /data/local/tmp/geoip.dat /data/local/tmp/geosite.dat
-EOF
-```
-
----
-
-### 第 4 步：在 BoxProxy Honk 中选择核心并启动
-
-> **注意**：共存安装时请勿与原版 BoxProxy 同时开启代理服务（启动其中一个前先停止另一个）。
-
-1. 打开手机上的 **`BoxProxy Honk`**。
-2. 进入底部 **设置 → 基础代理配置**：
+1. 打开 `BoxProxy Honk`，进入底部 **设置 → 基础代理配置**：
    - **代理核心**：选择 **`Honk`**
    - **代理模式**：选择 **`eBPF`**
    - **配置文件**：选择 **`config.dae`**
-3. 返回底部 **首页**，点击 **启动**。
-4. 等待 2~3 秒，首页应显示：
+2. 返回底部 **首页**，点击 **启动**。
+3. 等待 2~3 秒，首页应显示：
    - 状态：**运行中**
    - 核心与模式：**`Honk · eBPF`**
    - 配置：**`config.dae`**
    - 下方自动刷新延迟、WAN IP、实时网速与内存占用。
+
+> 这一步用的是随包默认配置：里面只有一个占位节点，所以此时还上不了网，但核心已经在跑、
+> 面板已经能打开。下一步导入订阅即可。
+
+### 第 3 步：导入订阅（就是普通代理软件那套）
+
+1. 首页点 **WebUI**，打开内嵌的 Doona 面板（`http://127.0.0.1:9527/ui/`，免密直连）。
+2. 左侧 **节点 → 添加订阅**，粘贴订阅链接，保存。
+3. 面板会把 `subscription { ... }` 写进 `config.dae` 并触发 honk 热重载，节点列表随即出现
+   （默认配置里那行 `'placeholder'` 占位节点可以直接在面板里删掉）。
+4. 回到「代理」页选出口，或保持 **智能策略 / ALL** 自动选路 —— 手机就能上网了。
+
+订阅若带 `Subscription-Userinfo` 响应头，面板的「订阅额度」会一起显示。
+之后加节点、改规则、切策略组、更新订阅全在面板里完成，不需要再碰命令行。
+
+### 第 4 步（可选）：换成 7 源融合精细分流
+
+随包默认配置刻意**不依赖**地理数据，只做「私网 + 大陆域名/App 直连、其余走代理」——
+因为地理数据缺失时 honk 的配置准入会直接失败，而首次启动时既没有代理可走、国内也拉不到
+GitHub 上的规则库。
+
+想要大陆域名/IP 全量直连、广告拦截、WebRTC 防泄漏、地区自动优选组：
+
+1. 把仓库里的 `config/config.example.dae` 覆盖到 `files/box/honk/config.dae`
+   （面板里也能直接编辑粘贴）；
+2. 该模板带 `assets.geodata`，会按 cron 自动下载并校验 `geosite.dat` / `geoip.dat`；
+   也可以先在面板 **设置 → 地理数据** 里手动更新一次；
+3. 面板里重载配置。
 
 ### 第 5 步（可选）：开启开机自启动
 

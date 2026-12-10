@@ -27,6 +27,27 @@
 - 位于 `lib/arm64-v8a/libboxproxyd.so` 且以 4KB 页对齐（`zipalign -f -p 4`）无压缩打包，完全符合 Android 10–17 W^X（`apk_data_file`）执行策略。
 - 发生传输异常时，`RustBackendClient` 自动重置连接并无缝拉起新子进程重试一次。
 
+## 2.1 首次启动自举（零部署）
+
+APK 里除了 `libboxproxyd.so`，还带 `lib/arm64-v8a/libhonkcore.so`（即 `honk-core`）。`start_backend`
+在 `BackendState::new` 之前调用 `bootstrap::ensure(home)`：
+
+| APK 内路径 | 落地位置 | 时机 |
+| --- | --- | --- |
+| `lib/arm64-v8a/libhonkcore.so` | `$BOX_HOME/bin/honk`（`0755`） | 缺失、或戳记录显示随包核心已换代 |
+| 内嵌字符串（`defaults/config.dae`） | `$BOX_HOME/honk/config.dae` | 仅缺失时 |
+
+- 为什么放 `lib/`：Android 只保证 `nativeLibraryDir` 内的文件带可执行权限（`apk_data_file`），
+  且由 PackageManager 在安装时解出，不需要运行时解压 APK。
+- 为什么拷到 `bin/` 而不是直接 exec `nativeLibraryDir` 里的那份：`boxctl` 的 `Config::bin_path`
+  只认 `$BOX_HOME/bin/<core>`，手动部署脚本、`list_cores` 的「已安装」判定、应用「更新核心」
+  写回的位置也都是它。对齐这个路径，运行时行为与手动部署完全一致。
+- 为什么只「缺了才装」：应用自带的核心更新会把新版本写进同一个 `bin/honk`，无条件覆盖会把
+  用户升级过的核心打回 APK 里的旧版本。`.honk.bundled` 戳同时记录随包源大小与落地文件大小，
+  只有「落地文件仍是我们写的那一份」且「随包版本变了」时才重装。
+- 默认配置刻意不引用 `geosite:` / `geoip:`：地理数据缺失会让配置准入直接失败。详见
+  `boxproxy-backend/src/defaults/config.dae` 头部注释。
+
 ## 3. 9 处非 UI Smali 窄口挂钩
 
 | # | 原始方法 | 接管目标 | 后端端点 |

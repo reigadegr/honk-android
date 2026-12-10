@@ -27,8 +27,26 @@
 
 请前往 **[GitHub Releases](https://github.com/Wcoom/honk-android/releases/latest)** 下载正式版预编译成品：
 
+- **零部署**：APK 已内嵌 `honk` 核心、`boxctl`、`boxbpf` 与默认 `config.dae`，安装后首次启动自动落到应用数据目录，**不需要 adb push、不需要手写配置**
 - **人类零基础图文级分步教程**：请阅读 **[`GUIDE.md`](./GUIDE.md)**
 - **AI 助手全自动部署 Skill**：请将 **[`skill/honk-android/SKILL.md`](./skill/honk-android/SKILL.md)** 提供给 Antigravity / Claude Code / Cursor / Codex / Gemini CLI，即可自动完成环境体检、配置迁移、推送安装与全链路验证。
+
+### 三步用起来
+
+```bash
+adb install apk/BoxProxy-honk-arm64.apk
+```
+
+1. 打开 `BoxProxy Honk` 并允许 Root —— 首次启动会自动完成自举（核心装到 `files/box/bin/honk`，
+   默认配置写到 `files/box/honk/config.dae`，日志里有两行 `[bootstrap]` 可确认）。
+2. 设置 → 代理核心 `Honk` / 代理模式 `eBPF` / 配置文件 `config.dae` → 首页 **启动**。
+3. 首页 **WebUI** 打开内嵌 Doona 面板 → **节点 → 添加订阅** → 粘贴订阅链接 → 保存。
+   honk 会热重载，节点随即出现；之后就是普通代理软件那套用法。
+
+随包默认配置**不依赖** `geosite.dat` / `geoip.dat`：只做「私网 + 大陆域名/App 直连、
+其余走代理」，保证装完就能跑。想要 7 源融合精细分流（大陆域名/IP 全量直连、广告拦截、
+WebRTC 防泄漏、地区自动优选组），把 `config/config.example.dae` 覆盖上去即可，
+该模板自带地理数据自动下载与校验。
 
 ### Release 资产说明
 
@@ -69,10 +87,17 @@
 ### 3. 一键构建并签名发行版 `BoxProxy-honk-arm64.apk`
 
 ```bash
+# 先编出 honk 核心（第 1 步），脚本会把它作为 lib/arm64-v8a/libhonkcore.so 打进 APK
 # 基于 com.boxproxy.honk v274 底座注入纯 Rust 后端与 classes2.dex（默认沿用 v1.0.1-v1.0.11 同签名证书，支持 adb install -r 覆盖升级）
 UPSTREAM_APK=/path/to/BoxProxy-honk-v274.apk ./build-boxproxy-apk.sh
 # 产物：boxproxy/dist/BoxProxy-honk-arm64.apk
 ```
+
+> 核心为什么放在 `lib/arm64-v8a/` 而不是 `assets/`：Android 只保证 `nativeLibraryDir`
+> 里的文件带可执行权限（`apk_data_file` 标签），安装时由 PackageManager 解出，
+> 不需要运行时解压。`boxproxyd` 启动时再把它拷到 `$BOX_HOME/bin/honk`（`boxctl`
+> 只认这个路径），见 `boxproxy/boxproxy-backend/src/bootstrap.rs`。只做「缺了才装」：
+> 应用自带的「更新核心」写进来的新版本不会被随包版本覆盖回去。
 
 ### 4. 重新编译 eBPF 对象（仅修改 `src/crates/honk-ebpf` 时需要）
 

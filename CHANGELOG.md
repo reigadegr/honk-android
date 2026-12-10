@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### 零部署：APK 内嵌核心与默认配置，首次启动自动落地
+
+- **APK 自带 `honk` 核心（`build-boxproxy-apk.sh`）**：把 `src/target/aarch64-unknown-linux-musl/release/honk-core` 作为 `lib/arm64-v8a/libhonkcore.so` 打进 APK。Android 只保证 `nativeLibraryDir` 里的文件带可执行权限（`apk_data_file` 标签，安装时由 PackageManager 解出），这是唯一不需要运行时解压、也不需要 adb push 的落点。
+- **首次启动自举（`boxproxy/boxproxy-backend/src/bootstrap.rs`，新增）**：`boxproxyd` 在 `start_backend` 里先跑一次自举——把随包核心拷到 `$BOX_HOME/bin/honk`（`boxctl` 只认这个路径，与手动部署脚本一致）、把默认配置写到 `$BOX_HOME/honk/config.dae`。拷贝走「临时文件 + rename」，避免中途被杀留下半个二进制；只做「缺了才装」，用 `.honk.bundled` 戳记录「随包源大小 + 落地大小」，因此 APK 升级会换新核心，而应用「更新核心」或用户手动替换过的二进制、以及用户改过的配置都不会被覆盖。
+- **默认配置不依赖地理数据（`boxproxy-backend/src/defaults/config.dae`，新增）**：地理数据缺失时 honk 的配置准入会直接失败，而首次启动既没有代理可走、国内也拉不到 GitHub 上的规则库。默认配置只用 `suffix:` / `dip:` / `pname:` 三种不依赖地理库的条件（私网 + 大陆域名/App 直连、其余走代理），保证装完就能跑；默认已开启 `native_api.config_write`，导入订阅等编辑全在面板内完成。已用 `honk_config::parser::parse_dae_config` 校验通过（1 node / 6 group）。
+- **订阅导入沿用 Doona 面板**：内嵌面板本就支持「节点 → 添加订阅」（Clash YAML 与 base64 URI 列表两种 honk 都能解析），本次只把它变成默认路径——装 APK → 启动 → 面板里粘订阅链接即可，无需再手写 `config.dae`。
+- **文档**：`README.md` 增「三步用起来」，`GUIDE.md` 第二节/第 2–4 步重写为零部署流程（手动 push 保留在 FAQ 与部署脚本里作为进阶路径）。
+
 ## v1.0.13 (2026-12-03)
 
 ### 修复 LAN UDP 强制直连过期丢包、非 Android 兼容性与仓库/CI 全量基线（Closes #4）

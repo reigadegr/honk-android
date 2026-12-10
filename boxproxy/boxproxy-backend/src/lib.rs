@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod backup;
+pub mod bootstrap;
 pub mod clash_proxy;
 pub mod config_rules;
 pub mod error;
@@ -138,6 +139,9 @@ pub fn build_router(state: Arc<BackendState>) -> Router {
 }
 
 pub async fn start_backend(cfg: BackendConfig) -> Result<BackendHandle, String> {
+    // 先把随包核心与默认配置落到 $BOX_HOME，再建状态：`list_cores` 判「已安装」
+    // 看的是 `$BOX_HOME/bin/<core>`，早于它跑的话首页会显示核心缺失。
+    bootstrap::ensure(&cfg.home);
     let state = BackendState::new(&cfg)?;
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await

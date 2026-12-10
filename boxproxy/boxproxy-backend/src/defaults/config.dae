@@ -1,0 +1,155 @@
+# BoxProxy Honk 默认配置
+#
+# 首次启动自动写入 $BOX_HOME/honk/config.dae，之后不再覆盖，随便改。
+#
+# 这份配置刻意不依赖 geosite.dat / geoip.dat：地理数据缺失时 honk 的配置准入会
+# 直接失败，而首次启动既没有代理可走、国内也拉不到 GitHub 上的规则库。所以这里
+# 只用 suffix: / dip: / pname: 三种不需要地理库的条件——装完就能跑，导入订阅就能用。
+#
+# 想要 7 源融合精细分流（大陆域名/IP 全量直连、广告拦截、WebRTC 防泄漏、地区自动
+# 优选组），把仓库里的 config/config.example.dae 覆盖到本文件即可；那份模板带
+# assets.geodata 自动下载与校验。
+
+global {
+  tproxy_port: 12345
+  log_level: info
+  wan_interface: auto
+  auto_config_kernel_parameter: true
+  dial_mode: domain++
+  # 首项用 HTTPS 探测地址，同时启用节点评分与 QUIC 探测
+  tcp_check_url: 'https://cp.cloudflare.com/generate_204'
+  tcp_check_http_method: HEAD
+  udp_check_dns: 'dns.google:53', '1.1.1.1:53'
+  check_interval: 3600s
+  check_tolerance: 50ms
+  tls_implementation: utls
+  utls_imitate: chrome_auto
+  allow_insecure: false
+  nfqueue_enable: false
+  # Android 没有 /etc/resolv.conf，主备直连 DNS 保证切网时不失联
+  bootstrap_resolver: '223.5.5.5:53'
+  fallback_resolver: '119.29.29.29:53'
+  preconnect_node_count: 2
+  udp_warm_node_count: 2
+}
+
+# 订阅：在 Doona 面板「节点 → 添加订阅」里粘贴链接即可，面板会把条目写进这一段。
+# 手动写也行，取消下面注释后替换链接：
+# subscription {
+#   my_sub: 'https://example.com/your-subscription-url' {
+#     interval: 86400s
+#     route: direct
+#   }
+# }
+
+node {
+  # 占位节点：只为了让配置在导入订阅之前也是合法的。导入订阅后删掉这一行。
+  'placeholder': 'socks5://127.0.0.1:1'
+}
+
+group {
+  # ── 自动选路 ───────────────────────────────────────────────────────────
+  智能策略 / ALL {
+    policy: score
+    filter: !name('direct', 'block')
+  }
+  延迟最低 {
+    policy: urltest
+    filter: !name('direct', 'block')
+  }
+  手动选择 {
+    policy: select
+    filter: !name('direct', 'block')
+  }
+
+  # ── 主控出口 ───────────────────────────────────────────────────────────
+  总模式 {
+    policy: select
+    filter: group('智能策略 / ALL', '延迟最低', '手动选择')
+    filter: name('direct', 'block')
+    default: '智能策略 / ALL'
+  }
+  国内直连名单 {
+    policy: select
+    filter: group('总模式', '智能策略 / ALL', '延迟最低', '手动选择')
+    filter: name('direct', 'block')
+    default: direct
+  }
+  海外代理名单 {
+    policy: select
+    filter: group('总模式', '智能策略 / ALL', '延迟最低', '手动选择')
+    filter: name('direct', 'block')
+    default: '总模式'
+  }
+}
+
+dns {
+  ipversion_prefer: 4
+  optimistic_cache: true
+  upstream {
+    # 公共加密 DNS 全部用 IP 直连，免 bootstrap 回环
+    alidns_doh: 'https://223.5.5.5/dns-query?tls_server_name=dns.alidns.com' -> direct
+    dnspod_doh: 'https://1.12.12.12/dns-query?tls_server_name=doh.pub' -> direct
+    bootstrap_udp: 'udp://223.5.5.5:53' -> direct
+    google_doh: 'https://8.8.8.8/dns-query?tls_server_name=dns.google' -> 总模式
+  }
+  routing {
+    request {
+      # 屏蔽 HTTPS/SVCB 记录（回 NODATA），避免 Cloudflare ECH 外层 SNI 错配
+      qtype(https) -> reject
+      # 节点服务器域名 / 上游 DoH 自己的域名走直连 bootstrap，防止解析回环
+      qname(suffix:alidns.com, suffix:doh.pub, suffix:dns.google) -> bootstrap_udp
+      qname(suffix:lan, suffix:localdomain, suffix:localhost, suffix:invalid, suffix:test, suffix:home.arpa) -> asis
+      # 大陆域名走国内加密 DNS，其余走代理 DoH
+      qname(suffix:cn) -> alidns_doh
+      fallback: google_doh
+    }
+    response {
+      fallback: accept
+    }
+  }
+}
+
+routing {
+  # 1) 私网 / 局域网 / USB 热点免劫持。!dport(53) 是为了把 DNS 留给 dns 模块，
+  #    直接 direct(must) 走内核旁路，零用户态转发开销。
+  pname('dnsmasq') -> direct(must)
+  sip(192.168.42.0/24) -> direct(must)
+  dip(127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255/32, ::1/128, fc00::/7, fe80::/10) && !dport(53) -> direct(must)
+
+  # 2) 大陆 App 直连。前缀匹配包名，覆盖主流国产应用（浏览器等通用 App 不在内，
+  #    它们的境外流量本来就该走代理）。想给某个 App 单独走代理，把对应项挪到
+  #    下面 3) 或直接在面板里改组出口。
+  pname('com.tencent.', 'com.eg.android', 'com.taobao.', 'com.jingdong', 'com.xunmeng', 'com.sankuai', 'com.sdu.didi', 'com.autonavi', 'com.baidu.', 'com.deepseek', 'com.alibaba', 'com.heytap.', 'com.oplus.', 'com.coloros.', 'com.ss.android.', 'com.xingin.xhs', 'tv.danmaku.bili', 'com.netease.', 'com.zhihu.', 'com.sina.', 'com.weibo', 'com.ctrip.', 'com.dianping.', 'com.qiyi.', 'com.youku.', 'com.unionpay', 'com.icbc', 'com.cmbchina') && !dport(53) -> direct(must)
+
+  # 3) 大陆域名直连。suffix 匹配按标签边界，不会把 notqq.com 当成 qq.com。
+  domain(suffix:cn, suffix:qq.com, suffix:tencent.com, suffix:tencentcloud.com, suffix:myqcloud.com, suffix:gtimg.com, suffix:qpic.cn, suffix:qlogo.cn, suffix:weixin.com, suffix:baidu.com, suffix:bdstatic.com, suffix:bcebos.com, suffix:taobao.com, suffix:tmall.com, suffix:alicdn.com, suffix:aliyun.com, suffix:alipay.com, suffix:aliyuncs.com, suffix:jd.com, suffix:360buyimg.com, suffix:bilibili.com, suffix:hdslb.com, suffix:bilivideo.com, suffix:zhihu.com, suffix:zhimg.com, suffix:weibo.com, suffix:sinaimg.cn, suffix:douyin.com, suffix:douyinpic.com, suffix:douyinvod.com, suffix:bytedance.com, suffix:bytecdn.cn, suffix:zijieapi.com, suffix:snssdk.com, suffix:ixigua.com, suffix:kuaishou.com, suffix:meituan.com, suffix:dianping.com, suffix:ctrip.com, suffix:iqiyi.com, suffix:youku.com, suffix:netease.com, suffix:126.net, suffix:163.com, suffix:mi.com, suffix:xiaomi.com, suffix:huawei.com, suffix:hicloud.com, suffix:oppo.com, suffix:heytapmobi.com, suffix:vivo.com.cn) && !dport(53) -> direct(must)
+
+  # 4) Android「私人 DNS」(DoT/853) 一律交给主控出口，避免明文 DoT 绕过分流
+  dport(853) -> 总模式
+
+  # 5) 兜底：没命中的一律走代理
+  fallback: 总模式
+}
+
+experimental {
+  # BoxProxy 原生「面板」页与首页延迟/网速监控（仅回环）
+  clash_api {
+    external_controller: '127.0.0.1:9090'
+    secret: ''
+    default_mode: Rule
+  }
+  # BoxProxy 首页「WebUI」直接打开内嵌 Doona 面板；config_write 打开后
+  # 才能在面板里加订阅、改节点、改配置
+  native_api {
+    enabled: true
+    listen: '127.0.0.1:9527'
+    allow_anonymous_loopback: true
+    config_write: true
+    ui: 'embedded'
+  }
+  cache_file {
+    enabled: true
+    store_dns: true
+  }
+}

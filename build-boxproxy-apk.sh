@@ -82,6 +82,23 @@ cp -f "$REL_DIR/boxctl" "$WORK/assets/boxctl/arm64-v8a/boxctl"
 cp -f "$REL_DIR/boxbpf" "$WORK/assets/boxctl/arm64-v8a/boxbpf"
 rm -f "$WORK/assets/boxctl/arm64-v8a/boxproxyd"
 
+# Bundle honk-core inside lib/arm64-v8a as libhonkcore.so.
+#
+# 为什么必须放 lib/ 而不是 assets/：Android 只保证 nativeLibraryDir 里的文件带
+# 可执行权限（apk_data_file 标签），/data/data 下新建的文件在 W^X 收紧的机型上
+# 不一定能 exec。PackageManager 会在安装时把它解出来，不需要任何运行时解压。
+# boxproxyd 启动时再把它拷到 $BOX_HOME/bin/honk（boxctl 只认这个路径），见
+# boxproxy/boxproxy-backend/src/bootstrap.rs。
+HONK_CORE="$ROOT/src/target/aarch64-unknown-linux-musl/release/honk-core"
+if [ ! -f "$HONK_CORE" ]; then
+    echo "ERROR: honk-core not found at $HONK_CORE" >&2
+    echo "Run ./build.sh first to build the honk core." >&2
+    exit 1
+fi
+cp -f "$HONK_CORE" "$WORK/lib/arm64-v8a/libhonkcore.so"
+ls -lh "$WORK/lib/arm64-v8a/libhonkcore.so"
+file "$WORK/lib/arm64-v8a/libhonkcore.so"
+
 # Place static ARM64 boxproxyd at lib/arm64-v8a/libboxproxyd.so so Android extracts it
 # into nativeLibraryDir with apk_data_file execute permission (Android 10-17 W^X compliant).
 cp -f "$REL_DIR/boxproxyd" "$WORK/lib/arm64-v8a/libboxproxyd.so"
