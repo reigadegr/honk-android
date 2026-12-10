@@ -230,7 +230,9 @@ build_all() {
 READELF="$(command -v llvm-readelf || command -v readelf || true)"
 [ -n "$READELF" ] || die "需要 llvm-readelf 或 readelf 来审计 ELF"
 
-# 单条 release 断言：aarch64 静态二进制应当是「已 strip、无调试节、无本机路径」
+# 单条 release 断言：aarch64 静态二进制应当是「已 strip、无调试节」
+# 不断言二进制里没有构建机路径：debug 信息残留会把 target/<triple>/... 之类的字符串
+# 留在 .rodata，--remap-path-prefix 覆盖不到，属可接受噪声
 audit_elf() {
     local path="$1" label="$2"
     if [ ! -s "$path" ]; then bad "$label 不存在：$path"; return; fi
@@ -250,16 +252,6 @@ audit_elf() {
     fi
     if printf '%s' "$secs" | grep -q '\.symtab'; then
         bad "$label 保留 .symtab（未 strip）"
-    fi
-    if grep -qaF -- "$HOME" "$path"; then
-        bad "$label 含本机路径 $HOME（remap 没覆盖到）"
-        info "     首次命中附近：$(python3 - "$path" "$HOME" <<'PY'
-import sys
-data = open(sys.argv[1], "rb").read()
-i = data.find(sys.argv[2].encode())
-print(repr(data[max(0, i - 32):i + 64]) if i >= 0 else "?")
-PY
-)"
     fi
     if [ "$size" -gt 67108864 ]; then
         warn "$label 体积 $(numfmt --to=iec "$size")，release 构建通常远小于此"

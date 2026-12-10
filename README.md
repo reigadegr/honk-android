@@ -77,7 +77,7 @@ WebRTC 防泄漏、地区自动优选组），把 `config/config.example.dae` �
 
 包内 5 个 ELF（`libhonkcore.so`、`libboxproxyd.so`、`boxctl`、`boxbpf`、内嵌的
 `honk-ebpf.o`）来自三条互不相干的构建链。脚本在打包后把 APK 里的 ELF 抽出来，
-断言「是 aarch64、已 strip、无调试节、无本机路径」，再跟刚编出来的产物逐字节比对——
+断言「是 aarch64、已 strip、无调试节」，再跟刚编出来的产物逐字节比对——
 apktool 会原样复用 `$WORK/lib` 下已有的 `.so`，**复用了旧产物比编成 debug 更难发现**。
 缺工具链时加 `--fix` 自动装；只想复核已有包用 `--audit-only`。
 
