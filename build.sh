@@ -14,7 +14,7 @@ TOOL="$ROOT/toolchain"
 export PATH="$TOOL:$HOME/.cargo/bin:$PATH"
 export CC_aarch64_unknown_linux_musl="$TOOL/aarch64-linux-musl-gcc"
 export CXX_aarch64_unknown_linux_musl="$TOOL/aarch64-linux-musl-g++"
-export AR_aarch64_unknown_linux_musl=/usr/bin/llvm-ar-18
+export AR_aarch64_unknown_linux_musl="${AR_aarch64_unknown_linux_musl:-/usr/bin/llvm-ar-18}"
 # 链接器用 zig-link 包装器：关掉 zig 自带 crt 避免 _start 重复，
 # 并把 -lstdc++ 改写成 -lc++（musl 目标没有 libstdc++）。
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$TOOL/zig-link"

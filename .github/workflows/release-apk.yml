@@ -1,0 +1,212 @@
+name: Release APK
+
+# 只允许手动触发：push / pull_request 一律不进来。
+# 这条工作流要做一次全 release 的交叉编译（honk-core 带 LTO + webui + eBPF + boxproxy），
+# 耗时和资源都远超 CI 该承担的范畴，所以和 ci.yml 完全解耦。
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_apk_url:
+        description: "底座 com.boxproxy.honk APK 的下载地址（留空则读仓库变量 UPSTREAM_APK_URL）"
+        required: false
+        default: ""
+      tag:
+        description: "可选：填 tag 就把 APK 传到同名 GitHub Release，留空只产出 artifact"
+        required: false
+        default: ""
+      zig_version:
+        description: "zig 版本（提供 aarch64-linux-musl 头文件与 zig cc）"
+        required: false
+        default: "0.16.0"
+
+permissions:
+  contents: write   # tag 上传 Release 需要
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-apk:
+    name: 全 release 构建 + 审计
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # build.rs 用 git describe 生成版本号，浅克隆会拿到 hash
+
+      - name: Install JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: webui/package.json
+
+      - name: Install system dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            cmake clang libclang-dev llvm zstd xz-utils
+          # build.sh 需要一个 aarch64 用的 llvm-ar；不锁死版本号，取 PATH 上的即可
+          ar="$(command -v llvm-ar || true)"
+          if [ -z "$ar" ]; then
+            ar="$(ls -1 /usr/bin/llvm-ar-* 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          [ -n "$ar" ] || { echo "::error::找不到 llvm-ar（装 llvm 包）"; exit 1; }
+          echo "AR_aarch64_unknown_linux_musl=$ar" >> "$GITHUB_ENV"
+          echo "用 $ar 归档静态库"
+
+      - name: Install zig
+        env:
+          ZIG_VERSION: ${{ inputs.zig_version }}
+        run: |
+          set -euo pipefail
+          dir="/opt/zig-x86_64-linux-${ZIG_VERSION}"
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          sudo tar -xJf /tmp/zig.tar.xz -C /opt
+          echo "$dir" >> "$GITHUB_PATH"
+          # build.sh 与 toolchain/aarch64-linux-musl-gcc 都从这里取 musl 头文件
+          echo "ZIG_LIB=$dir/lib" >> "$GITHUB_ENV"
+          "$dir/zig" version
+
+      - name: Install Rust toolchains
+        id: rust
+        run: |
+          set -euo pipefail
+          # 三条构建链各钉各的版本，全部从各自的 rust-toolchain.toml 读，不在这里硬编码
+          core="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/rust-toolchain.toml)"
+          boxproxy="$(grep -oP '^channel\s*=\s*"\K[^"]+' boxproxy/rust-toolchain.toml)"
+          ebpf="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/crates/honk-ebpf/rust-toolchain.toml)"
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "boxproxy=$boxproxy" >> "$GITHUB_OUTPUT"
+          echo "ebpf=$ebpf" >> "$GITHUB_OUTPUT"
+
+          # honk-core 与 boxproxy 都要 aarch64-musl 静态目标
+          rustup toolchain install "$core" --profile minimal \
+            -c rustfmt -c clippy --target aarch64-unknown-linux-musl
+          rustup toolchain install "$boxproxy" --profile minimal \
+            -c rustfmt -c clippy --target aarch64-unknown-linux-musl
+          # eBPF 对象：build.rs 会直接调 cargo +$ebpf，需要 rust-src 与 llvm-tools
+          rustup toolchain install "$ebpf" --profile minimal -c rust-src -c llvm-tools
+
+          echo "honk-core=$core  boxproxy=$boxproxy  ebpf=$ebpf"
+
+      - name: Install pinned bpf-linker
+        run: |
+          set -euo pipefail
+          source src/.github/ci/pins.env
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v$BPF_LINKER_VERSION/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          echo "$BPF_LINKER_SHA256  $RUNNER_TEMP/bpf-linker.tar.zst" | sha256sum -c -
+          zstd -dc "$RUNNER_TEMP/bpf-linker.tar.zst" | tar -xf - -C "$HOME/.cargo/bin"
+          "$HOME/.cargo/bin/bpf-linker" --version
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src -> target
+            boxproxy -> target
+            src/crates/honk-ebpf -> target
+
+      - name: Install apktool
+        run: |
+          set -euo pipefail
+          # 不钉版本，直接取官方最新 release 的 apktool_*.jar
+          url="$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" \
+            https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+            | python3 -c 'import json,sys;print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].startswith("apktool_") and a["name"].endswith(".jar")))')"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/apktool.jar" "$url"
+          echo "APKTOOL_JAR=$RUNNER_TEMP/apktool.jar" >> "$GITHUB_ENV"
+          java -jar "$RUNNER_TEMP/apktool.jar" --version
+
+      - name: Resolve Android build-tools
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          [ -d "$sdk/build-tools" ] || { echo "::error::没有 Android SDK：$sdk"; exit 1; }
+          bt="$sdk/build-tools/$(ls -1 "$sdk/build-tools" | sort -V | tail -1)"
+          test -x "$bt/apksigner" || { echo "::error::$bt 缺 apksigner"; exit 1; }
+          test -x "$bt/zipalign" || { echo "::error::$bt 缺 zipalign"; exit 1; }
+          echo "ANDROID_BUILD_TOOLS=$bt" >> "$GITHUB_ENV"
+          echo "build-tools: $bt"
+
+      - name: Fetch upstream APK
+        env:
+          URL: ${{ inputs.upstream_apk_url || vars.UPSTREAM_APK_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${URL:-}" ]; then
+            echo "::error::缺底座 APK。填 workflow 输入 upstream_apk_url，或给仓库设置变量 UPSTREAM_APK_URL（指向 com.boxproxy.honk 的 apk）"
+            exit 1
+          fi
+          mkdir -p boxproxy/upstream-apk
+          curl -fL --retry 5 --retry-all-errors -o boxproxy/upstream-apk/base.apk "$URL"
+          ls -lh boxproxy/upstream-apk/base.apk
+          # 底座必须是真 APK，别把 HTML 错误页当包喂给 apktool
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("boxproxy/upstream-apk/base.apk") as z:
+              names = z.namelist()
+          assert "AndroidManifest.xml" in names, "不是 APK：缺 AndroidManifest.xml"
+          print(f"{len(names)} 个条目，含 AndroidManifest.xml")
+          PY
+
+      - name: Build release APK
+        run: |
+          set -euo pipefail
+          # --clean：rust-cache 可能还原出上一次的产物，先删掉再编，
+          # 避免 apktool 把旧 .so 原样打进包（脚本打包后会逐字节比对兜底）
+          ./build-release-apk.sh --clean
+
+      - name: Write job summary
+        if: always()
+        run: |
+          if [ -f boxproxy/dist/build-manifest.txt ]; then
+            {
+              echo "## 构建清单"
+              echo '```'
+              cat boxproxy/dist/build-manifest.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxProxy-honk-arm64-release
+          path: |
+            boxproxy/dist/BoxProxy-honk-arm64.apk
+            boxproxy/dist/build-manifest.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach to GitHub Release
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          apk=boxproxy/dist/BoxProxy-honk-arm64.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$apk" --clobber
+          else
+            gh release create "$TAG" "$apk" --title "$TAG" --generate-notes
+          fi

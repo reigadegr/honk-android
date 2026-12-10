@@ -69,6 +69,22 @@ WebRTC 防泄漏、地区自动优选组），把 `config/config.example.dae` �
 - `zig`（默认读取 `/usr/lib/zig0.16/lib` 头文件，可通过环境变量 `ZIG_LIB` 覆盖）
 - `cmake`、`llvm-ar-18`、`curl`
 
+### 0. 一条命令出「全 release」APK（推荐）
+
+```bash
+./build-release-apk.sh --clean   # 构建 -> 审计 -> 签名
+```
+
+包内 5 个 ELF（`libhonkcore.so`、`libboxproxyd.so`、`boxctl`、`boxbpf`、内嵌的
+`honk-ebpf.o`）来自三条互不相干的构建链。脚本在打包后把 APK 里的 ELF 抽出来，
+断言「是 aarch64、已 strip、无调试节、无本机路径」，再跟刚编出来的产物逐字节比对——
+apktool 会原样复用 `$WORK/lib` 下已有的 `.so`，**复用了旧产物比编成 debug 更难发现**。
+缺工具链时加 `--fix` 自动装；只想复核已有包用 `--audit-only`。
+
+> 不想在本机装 zig / llvm / apktool：`.github/workflows/release-apk.yml` 是同一条流水线的
+> 云端版本，只能手动触发（Actions → Release APK → Run workflow），需要填底座 APK 的下载地址。
+> 它与 `ci.yml` 完全解耦，push / PR 都不会触发。
+
 ### 1. 一键编译 `honk-core`（含内嵌 Doona 原生面板）
 
 ```bash
@@ -125,6 +141,7 @@ honk-android/
 ├── build.sh              一键交叉编译 honk-core
 ├── build-boxctl.sh       一键交叉编译 boxctl / boxbpf / boxproxyd
 ├── build-boxproxy-apk.sh 一键构建并签名发行版 BoxProxy-honk-arm64.apk
+├── build-release-apk.sh  一条命令全 release 构建，并审计 APK 内嵌的每个 ELF
 ├── vtest.sh              手机端快速验证 eBPF Verifier 辅助脚本
 ├── stackmap.py           静态分析 eBPF 调用链栈深与指令数工具
 ├── setup-cgroup.sh       手工升级根 cgroup legacy BPF 钩子备用脚本（已内置进 honk-core）
