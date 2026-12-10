@@ -90,20 +90,23 @@ jobs:
         run: |
           set -euo pipefail
           # 三条构建链各钉各的版本，全部从各自的 rust-toolchain.toml 读，不在这里硬编码
-          core="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/rust-toolchain.toml)"
-          boxproxy="$(grep -oP '^channel\s*=\s*"\K[^"]+' boxproxy/rust-toolchain.toml)"
-          ebpf="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/crates/honk-ebpf/rust-toolchain.toml)"
-          echo "core=$core" >> "$GITHUB_OUTPUT"
-          echo "boxproxy=$boxproxy" >> "$GITHUB_OUTPUT"
-          echo "ebpf=$ebpf" >> "$GITHUB_OUTPUT"
-
+          # core="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/rust-toolchain.toml)"
+          # boxproxy="$(grep -oP '^channel\s*=\s*"\K[^"]+' boxproxy/rust-toolchain.toml)"
+          # ebpf="$(grep -oP '^channel\s*=\s*"\K[^"]+' src/crates/honk-ebpf/rust-toolchain.toml)"
+          # echo "core=$core" >> "$GITHUB_OUTPUT"
+          # echo "boxproxy=$boxproxy" >> "$GITHUB_OUTPUT"
+          # echo "ebpf=$ebpf" >> "$GITHUB_OUTPUT"
+          
+          rustup update
+          rustup target add aarch64-unknown-linux-musl
+          rustup component add rust-src llvm-tools rustfmt clippy
           # honk-core 与 boxproxy 都要 aarch64-musl 静态目标
-          rustup toolchain install "$core" --profile minimal \
-            -c rustfmt -c clippy --target aarch64-unknown-linux-musl
-          rustup toolchain install "$boxproxy" --profile minimal \
-            -c rustfmt -c clippy --target aarch64-unknown-linux-musl
-          # eBPF 对象：build.rs 会直接调 cargo +$ebpf，需要 rust-src 与 llvm-tools
-          rustup toolchain install "$ebpf" --profile minimal -c rust-src -c llvm-tools
+          # rustup toolchain install "$core" --profile minimal \
+            # -c rustfmt -c clippy --target aarch64-unknown-linux-musl
+          # rustup toolchain install "$boxproxy" --profile minimal \
+            # -c rustfmt -c clippy --target aarch64-unknown-linux-musl
+          # # eBPF 对象：build.rs 会直接调 cargo +$ebpf，需要 rust-src 与 llvm-tools
+          # rustup toolchain install "$ebpf" --profile minimal -c rust-src -c llvm-tools
 
           echo "honk-core=$core  boxproxy=$boxproxy  ebpf=$ebpf"
 
