@@ -68,6 +68,7 @@ pub enum LogKey {
     ConfigCheckPassed,
     ConfigCheckFailed,
     NetworkMonitorStopped,
+    NetworkMonitorUnverified,
     NetworkMonitorRetrying,
     WifiPending,
     WifiPolicyApplied,

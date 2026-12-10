@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 修掉「已停止 + 停止失败」同时出现
+
+- **监控收尾不再把整次停止判失败（`boxctl/src/monitor/watcher.rs`）**：`down` 停完核心后会走 `monitor::run` → `stop_monitor_worker` 收拾网络监控子进程，而它在 SIGTERM 之后用「锁文件还被 flock 握着」当作「进程还在」的证据。进程退出后锁仍可能被别的 fd 握着（残留 fd / pid 复用），于是命中 `monitor identity cannot be verified after SIGTERM; refusing SIGKILL`，接口返回失败——但核心其实已经停了，界面就出现「已停止」配「停止失败」。
+  改为按**进程是否还在**（`/proc/<pid>` 在不在、`start_time` 是否还是那个）来判断：确实没了就清掉锁文件返回成功；还活着但身份校验不过（`environ` 读不到）只记一条 `NetworkMonitorUnverified` 警告、保留锁文件（删了会让下一个 worker 另建一份锁、变成两个监控）。整条路径不再产生「停止失败」，发出 SIGKILL 的前提仍是「身份校验通过」这一条安全约束。
+- **文档**：`GUIDE.md` / `README.md` 的订阅导入步骤补上「首次导入把**下载路由**选**直连**」——默认「按路由规则」会把订阅链接丢给占位节点 `socks5://127.0.0.1:1` 而直接失败，面板也只有在核心跑起来后才打得开。
+
 ### 首次启动自动选中随包的 honk 核心
 
 - **默认核心自举（`boxproxy/boxproxy-backend/src/bootstrap.rs`）**：客户端建库时 `runtime_profile` 只写 `core_name = 'mihomo'`、`config_name = 'config.yaml'`，而本包只带了 `honk` 与 `honk/config.dae`，于是装完第一次点「启动」就是 `core not detected: .../bin/mihomo`，必须先去设置里手动把核心改成 Honk。新增 `seed_core_choice()`：盒子启动（`ensure`）与读配置（`read_profile`）时各查一次，若「选中的核心二进制不在 `$BOX_HOME/bin` 下、而 `bin/honk` 在」，就把 `core_name` 改成 `honk`，同时把 `config_name` 对到 `honk/` 下实际存在的配置文件（优先沿用原名字，否则 `config.dae`）。改完写 `.core-choice-seeded` 戳，**只做一次**——之后用户在界面上选谁就是谁，包括故意选一个还没装的核心；客户端把库建得比盒子启动更晚时，由 `read_profile` 补上这一次。

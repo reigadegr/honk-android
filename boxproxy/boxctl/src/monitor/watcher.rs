@@ -66,51 +66,67 @@ pub(super) fn stop_monitor_worker(config: &Config, runner: &Runner) -> Result<()
         return Ok(());
     };
 
+    // 记录里的进程已经对不上（`/proc` 读不到，或 start_time 变了 = pid 被复用）。
+    // 绝不给一个校验不过的 pid 发信号；但也不该拦着停止——服务已经停了，那个残留
+    // 进程阻塞在 netlink 事件上、无事可做，下一次网络事件就会重读 `monitor_required`
+    // 自己退出。
     if !monitor_identity_matches(&identity) {
-        if monitor_lock_is_held(&path) {
-            return Err(
-                "monitor identity cannot be verified; refusing to signal an unverified process"
-                    .to_string(),
-            );
-        }
-        let _ = fs::remove_file(path);
+        settle(config, &path, &identity);
         return Ok(());
     }
 
     logger::info_key(config, LogKey::NetworkMonitorStopped, &[]);
     signal_monitor_process_group(runner, identity.pid, SIGTERM);
-    for _ in 0..20 {
-        if !monitor_identity_matches(&identity) {
-            if monitor_lock_is_held(&path) {
-                return Err(
-                    "monitor identity cannot be verified after SIGTERM; refusing SIGKILL"
-                        .to_string(),
-                );
-            }
-            let _ = fs::remove_file(&path);
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
+    if wait_until_stopped(&identity) {
+        settle(config, &path, &identity);
+        return Ok(());
     }
 
+    // 2 秒后身份已经校验不了（进程换人了 / `/proc` 读不到）：同样不冒险 SIGKILL。
     if !monitor_identity_matches(&identity) {
-        return Err("monitor identity changed before SIGKILL; refusing to signal it".to_string());
+        settle(config, &path, &identity);
+        return Ok(());
     }
     signal_monitor_process_group(runner, identity.pid, SIGKILL);
-    for _ in 0..10 {
-        if !monitor_identity_matches(&identity) {
-            if monitor_lock_is_held(&path) {
-                return Err(
-                    "monitor identity cannot be verified after SIGKILL; retaining lock".to_string(),
-                );
-            }
-            let _ = fs::remove_file(&path);
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
+    if wait_until_stopped(&identity) {
+        settle(config, &path, &identity);
+        return Ok(());
     }
 
     Err("monitor remains alive after SIGKILL; retaining lock".to_string())
+}
+
+/// 等到记录里的进程不再是那个进程（SIGTERM/SIGKILL 生效，或 pid 被复用）。
+fn wait_until_stopped(identity: &MonitorIdentity) -> bool {
+    for _ in 0..20 {
+        if !monitor_identity_matches(identity) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// 收尾：记录里的进程确实没了才删锁文件。
+///
+/// 进程还在、只是校验不过（`/proc/<pid>/environ` 读不到）时留着文件、记一条日志：
+/// 这时删掉文件，下一个 worker 会另建一份锁，两个监控会同时改防火墙。
+///
+/// 返回 `()` 而不是 `Result` 是刻意的：服务已经停了，监控收尾失败不该让整次
+/// 「停止」变成失败——那正是「已停止 + 停止失败」同时出现的由来。
+fn settle(config: &Config, path: &std::path::Path, identity: &MonitorIdentity) {
+    if recorded_process_alive(identity) {
+        logger::warn_key(
+            config,
+            LogKey::NetworkMonitorUnverified,
+            &[arg(
+                "error",
+                "process is alive but its identity cannot be verified",
+            )],
+        );
+        return;
+    }
+    let _ = fs::remove_file(path);
 }
 
 fn signal_monitor_process_group(runner: &Runner, pid: u32, sig: i32) {
