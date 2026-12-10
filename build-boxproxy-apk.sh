@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-boxproxy-apk.sh - 一键构建并签名发行版 BoxProxy-honk-arm64.apk (com.boxproxy.honk)
-# 架构：原版 BoxProxy Honk v274 薄 UI 壳层（零 UI 改动）+ classes2.dex SDK + 应用托管纯 Rust 后端 (libboxproxyd.so) + 纯 Rust boxctl/boxbpf
+# 架构：原版 BoxProxy Honk v274 薄 UI 壳层（零 UI 改动）+ classesN.dex SDK + 应用托管纯 Rust 后端 (libboxproxyd.so) + 纯 Rust boxctl/boxbpf
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -55,7 +55,7 @@ for bin in boxbpf boxctl boxproxyd; do
     file "$REL_DIR/$bin"
 done
 
-echo "=== [2/5] Compiling decoupled frontend RustBackendClient SDK -> classes2.dex ==="
+echo "=== [2/5] Compiling decoupled frontend RustBackendClient SDK -> sdk dex ==="
 mkdir -p "$BP/build/tools" "$BP/build/sdk-stubs" "$BP/build/sdk-classes" "$BP/build/sdk-dex"
 if [ ! -f "$R8_JAR" ]; then
     curl -fsSL "$R8_URL" -o "$R8_JAR"
@@ -103,7 +103,7 @@ file "$WORK/lib/arm64-v8a/libhonkcore.so"
 # into nativeLibraryDir with apk_data_file execute permission (Android 10-17 W^X compliant).
 cp -f "$REL_DIR/boxproxyd" "$WORK/lib/arm64-v8a/libboxproxyd.so"
 
-echo "=== [4/5] Rebuilding APK, injecting classes2.dex, page-aligning & release-signing ==="
+echo "=== [4/5] Rebuilding APK, injecting SDK dex, page-aligning & release-signing ==="
 UNSIGNED="$BP/build/unsigned.apk"
 ALIGNED="$BP/build/aligned.apk"
 mkdir -p "$BP/dist"
@@ -112,13 +112,35 @@ FINAL_APK="${OUTPUT_APK:-$BP/dist/BoxProxy-honk-arm64.apk}"
 rm -f "$UNSIGNED" "$ALIGNED" "$FINAL_APK" "${FINAL_APK}.idsig"
 java -jar "$APKTOOL_JAR" b -o "$UNSIGNED" "$WORK"
 
-# Inject classes2.dex uncompressed into APK zip cleanly
+# Inject the D8-built SDK as the next free classesN.dex.
+#
+# apktool re-assembles every smali_classesN/ directory into classesN.dex when
+# building, so a base APK that already ships two dex files comes out of
+# `apktool b` with classes.dex + classes2.dex. Writing the SDK to a hardcoded
+# "classes2.dex" then leaves two ZIP entries with the same name: Android
+# silently loads only one of them, and apksigner rejects the package outright
+# ("Multiple ZIP entries with the same name"). Pick the next free index instead,
+# and keep it STORED (uncompressed dex loads without a copy).
 python3 - "$UNSIGNED" "$BP/build/sdk-dex/classes.dex" <<'PYEOF'
 import sys, zipfile
+
 apk_path, dex_path = sys.argv[1], sys.argv[2]
+
+with zipfile.ZipFile(apk_path) as zf:
+    existing = set(zf.namelist())
+
+if "classes.dex" not in existing:
+    sys.exit(f"not a valid APK: {apk_path} has no classes.dex")
+
+n = 2                                   # classes1.dex is not a thing
+while f"classes{n}.dex" in existing:
+    n += 1
+target = f"classes{n}.dex"
+
 with zipfile.ZipFile(apk_path, "a", compression=zipfile.ZIP_STORED) as zf:
-    zf.write(dex_path, "classes2.dex")
-print("[pack] Injected classes2.dex (ZIP_STORED) into", apk_path)
+    zf.write(dex_path, target)
+
+print(f"[pack] Injected {target} (ZIP_STORED) into {apk_path}")
 PYEOF
 
 # Align .so to 4KB page boundaries (-p 4) for Android 10-17 mmap & exec compliance

@@ -307,6 +307,40 @@ audit_apk() {
     local tmp
     tmp="$(mktemp -d)"
 
+    # 0) 结构：不能有同名 ZIP 条目（apksigner 会直接拒签），SDK 类必须真的进了
+    #    某个 dex。这两条都曾经踩过——apktool 重建时会把它自己的 classes2.dex
+    #    写进去，脚本再注入一份同名的，签名阶段才炸，报错里还看不出是哪一步。
+    local dup
+    dup="$(python3 - "$apk" <<'PY'
+import sys, zipfile, collections
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    names = zf.namelist()
+print(" ".join(n for n, c in collections.Counter(names).items() if c > 1))
+PY
+)"
+    if [ -n "$dup" ]; then
+        bad "APK 里有重复 ZIP 条目（apksigner 会拒签）：$dup"
+    else
+        ok "ZIP 条目唯一"
+    fi
+
+    local sdk_dex
+    sdk_dex="$(python3 - "$apk" <<'PY'
+import sys, zipfile
+needle = b"Lcom/box/rust/RustBackendClient;"
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    hits = [n for n in zf.namelist()
+            if n.startswith("classes") and n.endswith(".dex")
+            and needle in zf.read(n)]
+print(" ".join(hits))
+PY
+)"
+    if [ -n "$sdk_dex" ]; then
+        ok "SDK 类在 $sdk_dex"
+    else
+        bad "SDK 类缺失：APK 里找不到 Lcom/box/rust/RustBackendClient;（9 处 smali 挂钩会 NoClassDefFoundError）"
+    fi
+
     # 1) APK 里的 ELF 自身必须是 release 形态
     local member name
     for member in lib/arm64-v8a/libhonkcore.so lib/arm64-v8a/libboxproxyd.so \

@@ -10,7 +10,7 @@ The Cargo workspace (`Cargo.toml`) provides the pure-Rust managed backend and na
 
 ### boxproxyd & boxproxy-backend
 
-App-managed pure-Rust backend child process packaged as `lib/arm64-v8a/libboxproxyd.so` (Android 10–17 W^X `apk_data_file` compliant; zero external standalone daemon or `backend.json`). It communicates with the thin UI shell (`com.boxproxy.honk`, `classes2.dex` `frontend-sdk/`) over an ephemeral loopback port secured by a per-session CSPRNG Bearer token (`BOXPROXYD_READY` handshake), providing:
+App-managed pure-Rust backend child process packaged as `lib/arm64-v8a/libboxproxyd.so` (Android 10–17 W^X `apk_data_file` compliant; zero external standalone daemon or `backend.json`). It communicates with the thin UI shell (`com.boxproxy.honk`, `classesN.dex` `frontend-sdk/`) over an ephemeral loopback port secured by a per-session CSPRNG Bearer token (`BOXPROXYD_READY` handshake), providing:
 
 - `/api/v1/exec` & `/api/v1/health` (root shell execution & availability check)
 - `/api/v1/clash/endpoint` + transparent HTTP/WebSocket Clash API reverse proxy (including `.dae` `clash_api` block parsing)

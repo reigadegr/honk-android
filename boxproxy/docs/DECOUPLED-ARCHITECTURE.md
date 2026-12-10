@@ -8,7 +8,7 @@
 [BoxProxy Honk 原生 UI (classes.dex, 零 UI 改动)]
         │  9 处非 UI 窄口挂钩
         ▼
-[前端接入 SDK (classes2.dex: com.box.rust.RustBackendClient)]
+[前端接入 SDK (classesN.dex: com.box.rust.RustBackendClient)]
         │  Loopback HTTP/WS (127.0.0.1:<随机端口>, 会话级 CSPRNG Bearer Token)
         │  仅单一应用托管子进程模式（已彻底撤销外置独立守护与 backend.json）
         ▼

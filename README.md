@@ -15,7 +15,7 @@
 | **完整 UDP / QUIC 透明代理 & 内核追踪** | 支持完整 UDP / HTTP3 (QUIC) 透明转发、节点评分 QUIC 探测，并新增 ARM64 `kprobe`/`kretprobe` 内核 UDP 接收跟踪回退（解决 GKI 6.1+ / 6.6+ `fentry` `ENOTSUPP` 问题） |
 | **数据路径实时健康校验** | 通过 `BPF_PROG_QUERY` 与 Netlink `cls_bpf` 实时核查 cgroup、`daens` `sk_lookup` 与 TC 链，Doona 面板数据路径完整显示 **`活动 / 已附加 / 健康`** |
 | **与官方原版 BoxProxy 完美共存** | 独立包名 **`com.boxproxy.honk`**（桌面名称 **`BoxProxy Honk`**，快捷磁贴 **`Box Honk`**，独立自启脚本 `/data/adb/service.d/boxproxy-honk.sh` 与独立沙盒目录 `/data/user/0/com.boxproxy.honk/files/box`），**无需卸载官方原版 `com.boxproxy.box`** |
-| **前后端分离纯 Rust 托管后端** | 在保持原版 BoxProxy `v274` Jetpack Compose / Miuix UI 零改动的前提下，通过 9 处非 UI 窄口与 `classes2.dex` SDK 对接应用托管子进程 `libboxproxyd.so`（静态 ARM64 musl，4KB 页对齐、W^X 合规、无外置守护与 `backend.json`），全面接管 Root 命令执行、Clash HTTP+WS 反代、6 表历史采样、配置/规则集/订阅解析、沙盒文件/日志与流式 ZIP 备份（详见 [`boxproxy/docs/DECOUPLED-ARCHITECTURE.md`](./boxproxy/docs/DECOUPLED-ARCHITECTURE.md)） |
+| **前后端分离纯 Rust 托管后端** | 在保持原版 BoxProxy `v274` Jetpack Compose / Miuix UI 零改动的前提下，通过 9 处非 UI 窄口与 `classesN.dex` SDK 对接应用托管子进程 `libboxproxyd.so`（静态 ARM64 musl，4KB 页对齐、W^X 合规、无外置守护与 `backend.json`），全面接管 Root 命令执行、Clash HTTP+WS 反代、6 表历史采样、配置/规则集/订阅解析、沙盒文件/日志与流式 ZIP 备份（详见 [`boxproxy/docs/DECOUPLED-ARCHITECTURE.md`](./boxproxy/docs/DECOUPLED-ARCHITECTURE.md)） |
 | **双面板无缝协同** | 同时启用本机 `Clash API`（`127.0.0.1:9090`，驱动 BoxProxy 原生「面板」页）与内嵌 **Doona 原生面板**（`0.1.0-rc.8` / `2e43b66`，`http://127.0.0.1:9527/ui/`，BoxProxy 首页点击「WebUI」免密直连；支持配置读写、`--store db` 修订历史、规则模式下「节点策略选择」联动总策略组、代理链与组出口节点编辑、全部 8 项内存与独立 cgroup 遥测指标、地理数据更新及 **核心在线检测更新与热重启**） |
 | **双端核心在线更新** | 内核 Native API `/api/v1/x-honk/core/update`（Doona **设置 → 核心更新**）与 `BoxProxy Honk` **工具 → 更新核心** 均原生对接 `Wcoom/honk-android` GitHub Releases，支持 SHA-256 与 ELF64 校验后原子替换并分离自重启 |
 | **DNS 双栈容错与规范兼容** | 修复 DNS 响应 QNAME 大小写敏感校验缺陷（RFC 1035/4343）；`asis` 域名支持正缓存复用与 `bootstrap`/`fallback` 核验消除 `0ms SERVFAIL`、`400ms`/`1200ms` 阶梯 UDP 重传、DoH HTTP/2 PING（25s/5s）保活与 Bootstrap 40% `fallback_resolver` 预算预留 |
@@ -55,7 +55,7 @@ WebRTC 防泄漏、地区自动优选组），把 `config/config.example.dae` �
 | `honk-android-release-v1.0.13-arm64.tar.gz` | 完整正式版一体包（含二进制、重构纯 Rust 托管后端共存版 APK、原生 `direct(must)` 配置模板、指南、AI Skill、补丁与校验和） |
 | `honk-android-arm64` | 静态链接 `aarch64-unknown-linux-musl` 的 `honk-core`（支持 GKI 6.1+ / 6.6+，基于上游 `8b0687bc`，含高通蜂窝 `sk->sk_mark` 旁路与直连 `TC_ACT_UNSPEC` 修复、WAN/LAN 原生 `direct(must)` UDP 过期续传、`MaybeUninit` UB 与非 Android cgroup 门控修复、`asis` SNI 核验去 `0ms SERVFAIL`、DoH H2 PING 保活、Android `ip rule` 切网监听、独立 cgroup 内存遥测、核心在线更新与 Doona `2e43b66` 前端） |
 | `boxctl-android-arm64` | 纯 Rust 静态编译 `boxctl`（适配 `honk` / `meow` 核心、`ebpf` 模式、`network-match` 策略、`boot` 自启、独立 `/honk` cgroup、`clashapi_history` 6 表统计与 `com.boxproxy.honk` 共存目录） |
-| `BoxProxy-honk-arm64.apk` | 基于官方新版 BoxProxy (`26.11.30.925e14a` / `v274`) 前后端分离纯 Rust 托管后端版（零 UI 改动，内嵌 `libboxproxyd.so` + `classes2.dex` + 纯 Rust `boxctl`/`boxbpf`），独立包名 **`com.boxproxy.honk`**（`BoxProxy Honk`），同签名证书支持 `adb install -r` 免卸载覆盖升级并与官方原版共存 |
+| `BoxProxy-honk-arm64.apk` | 基于官方新版 BoxProxy (`26.11.30.925e14a` / `v274`) 前后端分离纯 Rust 托管后端版（零 UI 改动，内嵌 `libboxproxyd.so` + `classesN.dex` + 纯 Rust `boxctl`/`boxbpf`），独立包名 **`com.boxproxy.honk`**（`BoxProxy Honk`），同签名证书支持 `adb install -r` 免卸载覆盖升级并与官方原版共存 |
 | `config.example.dae` | 脱敏后的 Android 全功能 7 源融合分流配置模板（国内域名/App/IP 全面采用 `direct(must) && !dport(53)` 内核原生直连，前置 `dport(853)` 防私人 DNS 穿透，含去广告、WebRTC 防泄漏、抖音 CDN UDP DNS 优化及 `Wcoom/honk-rules-dat` 云端自动拉取） |
 | `SHA256SUMS.txt` | 所有发布产物的 SHA-256 校验值 |
 
@@ -104,7 +104,7 @@ apktool 会原样复用 `$WORK/lib` 下已有的 `.so`，**复用了旧产物比
 
 ```bash
 # 先编出 honk 核心（第 1 步），脚本会把它作为 lib/arm64-v8a/libhonkcore.so 打进 APK
-# 基于 com.boxproxy.honk v274 底座注入纯 Rust 后端与 classes2.dex（默认沿用 v1.0.1-v1.0.11 同签名证书，支持 adb install -r 覆盖升级）
+# 基于 com.boxproxy.honk v274 底座注入纯 Rust 后端与 classesN.dex（默认沿用 v1.0.1-v1.0.11 同签名证书，支持 adb install -r 覆盖升级）
 UPSTREAM_APK=/path/to/BoxProxy-honk-v274.apk ./build-boxproxy-apk.sh
 # 产物：boxproxy/dist/BoxProxy-honk-arm64.apk
 ```

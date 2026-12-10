@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 修复 CI 打包的重复 dex 与旧 SDK 残留
+
+- **动态选择 dex 编号（`build-boxproxy-apk.sh`）**：`apktool b` 会把每个 `smali_classesN/` 重组为 `classesN.dex`，底座自带两个 dex 时 `unsigned.apk` 里已经有 `classes2.dex`；脚本再硬编码注入一份同名条目，zip 内出现两个 `classes2.dex`，`apksigner` 以 `Multiple ZIP entries with the same name` 直接拒签。改为扫描包内已有的 `classesN.dex`、取第一个空闲编号注入（`classes.dex` 恒占位，编号从 2 起）。
+- **清掉上一次构建残留的 SDK（`patch-boxproxy-honk.py`）**：拿本流水线产出过的包装机当底座时，上一次注入的 `com.box.rust.*` 会被 apktool 解成 `smali_classesN/`、打包时又重组回 `classesN.dex`，与新编的 SDK 在同一包里重复定义；ART 按 dex 顺序解析类，先出现的旧副本会顶掉新的。patch 前先删掉「只含 `com/box/rust/`」的 `smali_classesN/`，含其他类时原样保留（那是底座自己的第二 dex）。
+- **审计兜底（`build-release-apk.sh`）**：打包后增加两项检查——zip 内不得有同名条目、某个 `classesN.dex` 里必须能查到 `Lcom/box/rust/RustBackendClient;`，把这两类问题拦在签名之前而不是等 apksigner 报错。
+
 ### 零部署：APK 内嵌核心与默认配置，首次启动自动落地
 
 - **APK 自带 `honk` 核心（`build-boxproxy-apk.sh`）**：把 `src/target/aarch64-unknown-linux-musl/release/honk-core` 作为 `lib/arm64-v8a/libhonkcore.so` 打进 APK。Android 只保证 `nativeLibraryDir` 里的文件带可执行权限（`apk_data_file` 标签，安装时由 PackageManager 解出），这是唯一不需要运行时解压、也不需要 adb push 的落点。

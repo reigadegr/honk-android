@@ -6,7 +6,8 @@ Preserves 100% of the native Jetpack Compose + Miuix KMP + Material 3 + Vico + S
 resources.arsc, strings, animations, QS tiles, persistent notification service, package
 identity (`com.boxproxy.honk`), intents, and boot script (`/data/adb/service.d/boxproxy-honk.sh`)
 from BoxProxy Honk v274, while rewiring 9 non-UI backend choke points to the app-managed
-pure-Rust backend (`libboxproxyd.so`) via `com.box.rust.RustBackendClient` (`classes2.dex`):
+pure-Rust backend (`libboxproxyd.so`) via `com.box.rust.RustBackendClient` (appended as
+`classesN.dex`, N = first free index after the base APK's own dex files):
 
   1. AppApplication.onCreate  -> RustBackendClient.ensureStarted(ctx)
   2. t76.v (x76.f / libsu)    -> POST /api/v1/exec (all 34 root/boxctl callers)
@@ -20,8 +21,33 @@ pure-Rust backend (`libboxproxyd.so`) via `com.box.rust.RustBackendClient` (`cla
 """
 
 import re
+import shutil
 import sys
 from pathlib import Path
+
+
+def prune_stale_sdk_dex(decoded_dir: Path) -> None:
+    """Drop the SDK dex left behind by an earlier build of this same pipeline.
+
+    A base APK produced by this pipeline (instead of the pristine upstream
+    v274) still carries the `com.box.rust.*` SDK injected last time. apktool
+    decodes it into `smali_classesN/`, and `apktool b` re-assembles that
+    directory back into `classesN.dex`. The package then holds two copies of
+    every SDK class: ART resolves each one against the earliest dex, i.e. the
+    stale copy, so the freshly compiled SDK is dead weight and any SDK fix
+    silently fails to take effect.
+
+    Removal is only safe when the whole directory is ours. Any file outside
+    `com/box/rust/` means the second dex belongs to the base APK itself, and
+    we leave it untouched.
+    """
+    for d in sorted(decoded_dir.glob("smali_classes*")):
+        if not d.is_dir():
+            continue
+        files = [p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()]
+        if files and all(f.startswith("com/box/rust/") for f in files):
+            shutil.rmtree(d)
+            print(f"[patch] {d.name}/: removed stale SDK from an earlier build ({len(files)} classes)")
 
 
 def verify_honk_identity(decoded_dir: Path) -> None:
@@ -568,6 +594,7 @@ def main() -> int:
         return 1
 
     verify_honk_identity(decoded_dir)
+    prune_stale_sdk_dex(decoded_dir)
     patch_apktool_yml_and_profiles(decoded_dir)
     patch_app_application(decoded_dir)
     patch_t76_exec(decoded_dir)
