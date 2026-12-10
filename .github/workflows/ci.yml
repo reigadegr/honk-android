@@ -76,6 +76,12 @@ jobs:
         run: |
           cargo test -p honk-ebpf-common -p honk-config -p honk-outbound
           cargo test -p honk-core --lib
+      # `native-api` 是 Android 包真正用的那套；默认 features 下这批测试根本不编译，
+      # 之前它们跟着 `--store db` 的改动一起腐坏过没人发现。只跑自举相关的那几个，
+      # 免得把整库在另一套 features 下的旧账都翻出来。
+      - name: Run the `--store db` startup tests with native-api
+        working-directory: src
+        run: cargo test -p honk-core --lib --features native-api native_api::store::startup
 
   boxproxy-rust:
     name: BoxProxy Rust Workspace Tests & Clippy

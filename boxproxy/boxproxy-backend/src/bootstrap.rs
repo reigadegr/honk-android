@@ -42,11 +42,18 @@ const DEFAULT_CONFIG: &str = include_str!("defaults/config.dae");
 /// 3. 用户改过 `config.dae` → 不覆盖。
 const STAMP: &str = ".honk.bundled";
 
+/// 随包默认配置的文件名，`config_name` 里必须写它，`boxctl` 才能找到。
+const DEFAULT_CONFIG_NAME: &str = "config.dae";
+
+/// 记录「默认核心已经定过一次」，见 [`seed_core_choice`]。
+const SEED_MARK: &str = ".core-choice-seeded";
+
 pub fn ensure(home: &Path) {
     if let Some(dir) = self_dir() {
         install_core(home, &dir);
     }
     install_config(home);
+    seed_core_choice(home);
 }
 
 /// `libboxproxyd.so` 所在目录，也就是 `nativeLibraryDir`。
@@ -139,6 +146,75 @@ fn install_config(home: &Path) {
     }
 }
 
+/// 把「首次启动用哪个核心」从客户端的 `mihomo` 默认值改成随包的 `honk`。
+///
+/// 客户端建库时 `runtime_profile` 只写 `core_name = 'mihomo'`、`config_name =
+/// 'config.yaml'`，而这个包里只有 `honk` 和 `honk/config.dae`：不换的话第一次点
+/// 「启动」就是 `core not detected: .../bin/mihomo`，用户必须先去设置里手动选一次。
+///
+/// 只做一次（写 [`SEED_MARK`]），且只在「选中的核心没落地、随包 honk 在」时做：
+/// 之后用户在界面上选谁就是谁，包括故意选一个还没装的核心。
+///
+/// 调用点有两处：`ensure`（盒子启动，多数情况）和 `read_profile`（客户端把库建得
+/// 比盒子启动更晚时补一次）。
+pub(crate) fn seed_core_choice(home: &Path) {
+    let mark = home.join(SEED_MARK);
+    if mark.exists() {
+        return;
+    }
+    let bin = home.join("bin");
+    if !bin.join(CORE_NAME).is_file() {
+        return;
+    }
+    let db = home.join("box.db");
+    if !db.is_file() {
+        return;
+    }
+    let Ok(conn) = rusqlite::Connection::open(&db) else {
+        return;
+    };
+    let _ = conn.pragma_update(None, "busy_timeout", 3000);
+    // 表或行还不存在 = 客户端还没建库，留到下次再看。
+    let Ok((selected, config_name)) = conn.query_row(
+        "SELECT core_name, config_name FROM runtime_profile WHERE id = 1",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) else {
+        return;
+    };
+    if plain_name(&selected) && bin.join(&selected).is_file() {
+        let _ = std::fs::write(&mark, format!("kept {selected}\n"));
+        return;
+    }
+    // 换核心的同时把配置名对到实际存在的那个文件上，否则换完仍然找不到配置。
+    let selected_config = match config_name.trim() {
+        name if plain_name(name) && home.join(CORE_NAME).join(name).is_file() => name.to_string(),
+        _ if home.join(CORE_NAME).join(DEFAULT_CONFIG_NAME).is_file() => {
+            DEFAULT_CONFIG_NAME.to_string()
+        }
+        _ => config_name.clone(),
+    };
+    let updated = conn.execute(
+        "UPDATE runtime_profile SET core_name = ?1, config_name = ?2 WHERE id = 1",
+        rusqlite::params![CORE_NAME, selected_config],
+    );
+    match updated {
+        Ok(_) => {
+            let _ = std::fs::write(&mark, format!("{selected} -> {CORE_NAME}\n"));
+            eprintln!(
+                "[bootstrap] core '{selected}' is not installed; using bundled '{CORE_NAME}' with '{selected_config}'"
+            );
+        }
+        // 库被客户端占着写锁：不写戳，下次启动再试。
+        Err(e) => eprintln!("[bootstrap] seed core choice failed: {e}"),
+    }
+}
+
+/// 核心名会拼进路径，拒绝任何带目录分隔的名字。
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
+}
+
 #[cfg(unix)]
 fn set_executable(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -215,5 +291,91 @@ mod tests {
         // 默认配置一旦引用 geosite/geoip，首次启动（没有地理数据）就会准入失败。
         assert!(!DEFAULT_CONFIG.contains("geosite:"));
         assert!(!DEFAULT_CONFIG.contains("geoip:"));
+    }
+
+    /// 客户端建库时的样子：`mihomo` + `config.yaml`。
+    fn seed_db(home: &Path, core: &str, config: &str) {
+        let conn = rusqlite::Connection::open(home.join("box.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS runtime_profile (
+                 id INTEGER PRIMARY KEY CHECK(id = 1),
+                 core_name TEXT NOT NULL,
+                 config_name TEXT NOT NULL
+             );
+             DELETE FROM runtime_profile;
+             INSERT INTO runtime_profile (id, core_name, config_name) VALUES (1, 'mihomo', 'config.yaml');",
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE runtime_profile SET core_name = ?1, config_name = ?2 WHERE id = 1",
+            rusqlite::params![core, config],
+        )
+        .unwrap();
+    }
+
+    fn seed_row(home: &Path) -> (String, String) {
+        let conn = rusqlite::Connection::open(home.join("box.db")).unwrap();
+        conn.query_row(
+            "SELECT core_name, config_name FROM runtime_profile WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn switches_the_client_default_to_the_bundled_core() {
+        let lib = tmp("seed-lib");
+        let home = tmp("seed-home");
+        std::fs::write(lib.join(BUNDLED_CORE), b"fake-core").unwrap();
+        install_core(&home, &lib);
+        install_config(&home);
+        assert!(!home.join("bin/mihomo").exists());
+
+        // 客户端还没建库：什么都不做，也不写戳，下次启动再看。
+        seed_core_choice(&home);
+        assert!(!home.join(SEED_MARK).exists());
+
+        std::fs::create_dir_all(home.join("mihomo")).unwrap();
+        std::fs::write(home.join("mihomo/config.yaml"), "# mihomo\n").unwrap();
+        seed_db(&home, "mihomo", "config.yaml");
+        seed_core_choice(&home);
+        assert_eq!(seed_row(&home), ("honk".into(), DEFAULT_CONFIG_NAME.into()));
+        assert!(home.join(SEED_MARK).is_file());
+
+        // 戳一旦写下，用户后来的选择就不再被改。
+        seed_db(&home, "mihomo", "config.yaml");
+        seed_core_choice(&home);
+        assert_eq!(seed_row(&home), ("mihomo".into(), "config.yaml".into()));
+    }
+
+    #[test]
+    fn keeps_a_core_that_is_actually_installed() {
+        let lib = tmp("seed-lib2");
+        let home = tmp("seed-home2");
+        std::fs::write(lib.join(BUNDLED_CORE), b"fake-core").unwrap();
+        install_core(&home, &lib);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin/mihomo"), b"mihomo").unwrap();
+        seed_db(&home, "mihomo", "config.yaml");
+
+        seed_core_choice(&home);
+        assert_eq!(seed_row(&home), ("mihomo".into(), "config.yaml".into()));
+        assert!(home.join(SEED_MARK).is_file());
+    }
+
+    #[test]
+    fn keeps_a_config_that_exists_under_the_bundled_core() {
+        let lib = tmp("seed-lib3");
+        let home = tmp("seed-home3");
+        std::fs::write(lib.join(BUNDLED_CORE), b"fake-core").unwrap();
+        install_core(&home, &lib);
+        std::fs::create_dir_all(home.join("honk")).unwrap();
+        std::fs::write(home.join("honk/config.yaml"), "# imported\n").unwrap();
+        seed_db(&home, "mihomo", "config.yaml");
+
+        seed_core_choice(&home);
+        // 核心换掉，但配置名保留——客户端确实在 honk 目录下放了这份 yaml。
+        assert_eq!(seed_row(&home), ("honk".into(), "config.yaml".into()));
     }
 }

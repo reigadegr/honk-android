@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 首次启动自动选中随包的 honk 核心
+
+- **默认核心自举（`boxproxy/boxproxy-backend/src/bootstrap.rs`）**：客户端建库时 `runtime_profile` 只写 `core_name = 'mihomo'`、`config_name = 'config.yaml'`，而本包只带了 `honk` 与 `honk/config.dae`，于是装完第一次点「启动」就是 `core not detected: .../bin/mihomo`，必须先去设置里手动把核心改成 Honk。新增 `seed_core_choice()`：盒子启动（`ensure`）与读配置（`read_profile`）时各查一次，若「选中的核心二进制不在 `$BOX_HOME/bin` 下、而 `bin/honk` 在」，就把 `core_name` 改成 `honk`，同时把 `config_name` 对到 `honk/` 下实际存在的配置文件（优先沿用原名字，否则 `config.dae`）。改完写 `.core-choice-seeded` 戳，**只做一次**——之后用户在界面上选谁就是谁，包括故意选一个还没装的核心；客户端把库建得比盒子启动更晚时，由 `read_profile` 补上这一次。
+
+### 修回 `native_api::store::startup` 的 5 个陈旧测试
+
+- **Clash API 相关断言（`crates/honk-core/src/native_api/store/startup/tests.rs`）**：`--store db` 早期禁止与 Clash API 共存，后来为了 BoxProxy 原生面板与 `--store db` 并存删掉了这道检查（`credentialed()` 也换成了 `admin_authorized()`），但这批测试还按老行为写着：两个 `clash_controller_*_refuses_*`、`REFUSALS` 里的 `clash controller` 用例、以及 `the_first_failing_precondition_is_the_one_reported` 的步骤表。改为断言新行为——Clash 控制器与 native API 共存可正常导入/启动；前置条件顺序里去掉已不存在的这一环。
+- **CI 补一条（`.github/workflows/ci.yml`）**：这批测试属 `#[cfg(feature = "native-api")]`，而 CI 跑的是 `cargo test -p honk-core --lib`（默认 features），它们根本不编译，所以腐坏了也没人发现。新增一步只跑 `native_api::store::startup` 这 13 个用例，不把整库在另一套 features 下的旧账一起翻出来。
+
 ### 修复 `--store db` 在 Android 上因 data_dir 不一致直接退出
 
 - **配置未声明 `global.data_dir` 时以 `--data-dir` 为准（`crates/honk-core/src/native_api/store/startup.rs`）**：`boxctl` 启动 honk 用的是 `-d $BOX_HOME/honk/data -c config.dae --store db`，而默认配置没有 `data_dir`，于是配置侧取默认的 `/var/lib/honk`，`--store db` 的入口校验直接以 `global.data_dir /var/lib/honk differs from --data-dir ...` 退出。矛盾在于 `run()` 里选运行目录的规则本来允许「配置取默认值 + 命令行指定」（`lib.rs` 的 `requested_data_dir`），`--store db` 这条路径却没跟上。改为：配置取默认值时按 `--data-dir` 补齐并写回配置，两处调用（首次导入、从 db 重载）都走同一逻辑；配置显式声明了别的路径时仍然拒绝。`stripped_config_matches` 同步忽略这个由命令行补齐的字段，否则首次导入会被判成「读回来不是同一份」。

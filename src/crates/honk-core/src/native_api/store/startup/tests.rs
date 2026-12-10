@@ -193,27 +193,27 @@ fn head_moved_before_the_instance_lock_refuses_startup() {
 
 const CONTROLLER: &str = "clash_api { external_controller: '127.0.0.1:9090' }\n native_api {";
 
+/// A Clash controller next to the native API is a supported combination: the
+/// bundled panels drive the Clash API while `--store db` keeps the tree.
 #[test]
-fn clash_controller_refuses_the_import() {
+fn clash_controller_is_imported_next_to_the_native_api() {
     let state = tempfile::tempdir().unwrap();
     let data_dir = state.path().canonicalize().unwrap();
     let (directory, entry) = tree(&data_dir);
     let auth = directory.path().canonicalize().unwrap().join("auth.dae");
     let content = fs::read_to_string(&auth).unwrap();
     fs::write(&auth, content.replace("native_api {", CONTROLLER)).unwrap();
-    let error = DatabaseStartup::open(&entry, &data_dir, &mut Vec::new())
-        .err()
-        .expect("a Clash controller must refuse the import");
-    assert!(
-        error.to_string().contains("without the Clash API"),
-        "{error}"
+    let mut startup = DatabaseStartup::open(&entry, &data_dir, &mut Vec::new()).unwrap();
+    assert_eq!(
+        startup.config.experimental.clash_api.external_controller,
+        "127.0.0.1:9090"
     );
-    let store = DbStore::open_in(&data_dir, &entry).unwrap();
-    assert_eq!(store.head(), Ok(None));
+    startup.record().unwrap();
+    assert_eq!(startup.store.head(), Ok(Some(1)));
 }
 
 #[test]
-fn clash_controller_in_the_head_refuses_startup() {
+fn clash_controller_in_the_head_is_accepted() {
     let state = tempfile::tempdir().unwrap();
     let data_dir = state.path().canonicalize().unwrap();
     let (_directory, entry) = tree(&data_dir);
@@ -237,12 +237,11 @@ fn clash_controller_in_the_head_refuses_startup() {
         .unwrap();
     assert_eq!(store.promote(pending), Ok(2));
     drop(store);
-    let error = DatabaseStartup::open(&entry, &data_dir, &mut Vec::new())
-        .err()
-        .expect("a head with a Clash controller must refuse startup");
-    assert!(
-        error.to_string().contains("without the Clash API"),
-        "{error}"
+    let reopened = DatabaseStartup::open(&entry, &data_dir, &mut Vec::new())
+        .expect("a head with a Clash controller must still start");
+    assert_eq!(
+        reopened.config.experimental.clash_api.external_controller,
+        "127.0.0.1:9090"
     );
 }
 
@@ -269,11 +268,6 @@ const REFUSALS: &[Refusal] = &[
         name: "config_write off",
         edit: |_, auth| replace_in(auth, "config_write: true", "config_write: false"),
         needle: "--store db needs experimental.native_api",
-    },
-    Refusal {
-        name: "clash controller",
-        edit: |_, auth| replace_in(auth, "native_api {", CONTROLLER),
-        needle: "without the Clash API",
     },
     Refusal {
         name: "data dir mismatch",
@@ -384,10 +378,9 @@ fn a_good_config_creates_the_data_dir_and_records_revision_one() {
 
 #[test]
 fn the_first_failing_precondition_is_the_one_reported() {
-    // Native API, Clash controller and data dir all wrong, then the first one fixed in turn.
+    // Native API and data dir both wrong, then the first one fixed in turn.
     let steps = [
         "--store db needs experimental.native_api",
-        "without the Clash API",
         "differs from --data-dir",
     ];
     for existing_empty_db in [false, true] {
@@ -404,16 +397,8 @@ fn the_first_failing_precondition_is_the_one_reported() {
         for needle in steps {
             let error = refused(&entry, &data_dir);
             assert!(error.contains(needle), "{needle}: {error}");
-            match needle {
-                "--store db needs experimental.native_api" => {
-                    replace_in(&auth, "enabled: false", "enabled: true")
-                }
-                "without the Clash API" => replace_in(
-                    &auth,
-                    "external_controller: '127.0.0.1:9090'",
-                    "external_controller: ''",
-                ),
-                _ => {}
+            if needle == "--store db needs experimental.native_api" {
+                replace_in(&auth, "enabled: false", "enabled: true");
             }
         }
     }

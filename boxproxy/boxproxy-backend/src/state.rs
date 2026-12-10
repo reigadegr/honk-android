@@ -82,6 +82,9 @@ impl BackendState {
         std::fs::create_dir_all(cfg.home.join("bin")).ok();
         std::fs::create_dir_all(cfg.home.join("run/state/runtime")).ok();
         let _ = boxctl::clashapi_history::init_tables(&cfg.home.join("box.db"));
+        // 客户端建库时默认把核心写成 mihomo，而本包只带 honk：在这里先定一次，
+        // 免得首页已经显示 mihomo、用户点启动才发现核心不存在。
+        crate::bootstrap::seed_core_choice(&cfg.home);
 
         let http_client = reqwest::Client::builder()
             .no_proxy()
@@ -109,6 +112,8 @@ impl BackendState {
     }
 
     pub fn read_profile(&self) -> RuntimeProfileDto {
+        // 库是客户端建的，可能晚于盒子启动：读之前再补一次默认核心的定夺。
+        crate::bootstrap::seed_core_choice(&self.home);
         let path = self.db_path();
         let Ok(conn) = Connection::open(&path) else {
             return RuntimeProfileDto::default();

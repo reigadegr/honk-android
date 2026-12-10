@@ -39,7 +39,9 @@ adb install apk/BoxProxy-honk-arm64.apk
 
 1. 打开 `BoxProxy Honk` 并允许 Root —— 首次启动会自动完成自举（核心装到 `files/box/bin/honk`，
    默认配置写到 `files/box/honk/config.dae`，日志里有两行 `[bootstrap]` 可确认）。
-2. 设置 → 代理核心 `Honk` / 代理模式 `eBPF` / 配置文件 `config.dae` → 首页 **启动**。
+2. 首次启动已自动把代理核心设为 `Honk`、配置文件设为 `config.dae`（客户端默认写的 `mihomo`
+   指向一个本包没带的二进制，自举时会换掉，只换这一次）；确认代理模式为 `eBPF` → 首页 **启动**。
+   *想换核心（含已手动装好的 mihomo 等）随时在 设置 → 代理核心 里改，自举不会覆盖你的选择。*
 3. 首页 **WebUI** 打开内嵌 Doona 面板 → **节点 → 添加订阅** → 粘贴订阅链接 → 保存。
    honk 会热重载，节点随即出现；之后就是普通代理软件那套用法。
 
